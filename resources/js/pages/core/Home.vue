@@ -60,7 +60,7 @@ function openSampleVillage(): void {
                         <button
                             type="button"
                             :disabled="opening"
-                            class="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-content-inverse transition-colors hover:bg-primary-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-60"
+                            class="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-semibold text-content-inverse transition-colors hover:bg-primary-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-60"
                             @click="openSampleVillage"
                         >
                             <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -93,7 +93,7 @@ function openSampleVillage(): void {
                         </div>
                         <Link
                             href="/demo"
-                            class="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-stroke bg-surface px-4 text-sm font-semibold text-content transition-colors hover:bg-surface-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                            class="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg border border-stroke bg-surface px-4 text-sm font-semibold text-content transition-colors hover:bg-surface-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
                         >
                             <svg
                                 class="h-4 w-4 text-content-secondary"

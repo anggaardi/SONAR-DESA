@@ -528,6 +528,8 @@ final class BpdDashboardController
             'reporter_initials' => $initials,
             'is_google_account' => true,
             'kind' => $r->kind->value,
+            'is_clustered' => (bool) $r->is_clustered,
+            'cluster_group_id' => $r->cluster_group_id,
             'distance_m' => $r->distance_m !== null ? (float) $r->distance_m : null,
             'note' => $r->note,
             'superseded' => $r->superseded_by !== null,

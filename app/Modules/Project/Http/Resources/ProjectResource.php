@@ -131,6 +131,7 @@ final class ProjectResource extends JsonResource
             'progress_pct' => $project->progress_pct,
             'last_photo_date' => $latestPhoto?->taken_at?->toIso8601String(),
             'public_status' => $effectivePublicStatus->value,
+            'published_by_role' => $project->published_by_role ?: 'desa',
             'in_review_since' => $inReviewSince?->toIso8601String(),
             'review' => $reviewedCycle !== null ? [
                 'outcome' => $reviewedCycle->result?->value,

@@ -16,6 +16,7 @@ use App\Modules\Report\Models\Report;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Throwable;
 
@@ -37,7 +38,9 @@ final class SubmitReport
     /** The project must have a location; SubmitReportRequest returns 404 before this otherwise. */
     public function handle(Project $project, User $citizen, ReportSubmission $submission): Report
     {
-        $kind = $this->classifier->kind($submission->answerValues());
+        $kind = $submission->projectNotFound
+            ? ReportKind::NotFound
+            : $this->classifier->kind($submission->answerValues());
 
         $distanceMeters = $this->calculator->meters(
             (float) $project->lat,
@@ -122,9 +125,64 @@ final class SubmitReport
             $report->photos()->create(['path' => $path, 'position' => $index + 1]);
         }
 
+        $this->detectAnomalyCluster($report, $lockedProject, $submission);
+
         ReportSubmitted::dispatch($report->id, $lockedProject->id);
 
         return $report;
+    }
+
+    /**
+     * Adendum v1.2 (F25): Flag reports submitted within cluster_window_minutes (15 min) and
+     * cluster_radius_m (20 m) of another active report on the same project so BPD can inspect carefully.
+     */
+    private function detectAnomalyCluster(Report $report, Project $project, ReportSubmission $submission): void
+    {
+        $windowMinutes = max(1, (int) config('sonar.report.cluster_window_minutes', 15));
+        $radiusMeters = max(1, (int) config('sonar.report.cluster_radius_m', 20));
+        $since = CarbonImmutable::now()->subMinutes($windowMinutes);
+
+        $candidates = Report::query()
+            ->where('project_id', $project->id)
+            ->where('id', '!=', $report->id)
+            ->where('user_id', '!=', $report->user_id)
+            ->whereNull('superseded_by')
+            ->whereNotNull('lat')
+            ->whereNotNull('lng')
+            ->where('created_at', '>=', $since)
+            ->get(['id', 'lat', 'lng', 'cluster_group_id']);
+
+        $nearby = $candidates->filter(function (Report $other) use ($submission, $radiusMeters): bool {
+            $meters = $this->calculator->meters(
+                $submission->lat,
+                $submission->lng,
+                (float) $other->lat,
+                (float) $other->lng,
+            );
+
+            return $meters <= $radiusMeters;
+        });
+
+        if ($nearby->isEmpty()) {
+            return;
+        }
+
+        $existingGroupId = $nearby->first(static fn (Report $other): bool => $other->cluster_group_id !== null)?->cluster_group_id;
+        $clusterGroupId = is_string($existingGroupId) && $existingGroupId !== ''
+            ? $existingGroupId
+            : (string) Str::uuid();
+
+        $report->update([
+            'is_clustered' => true,
+            'cluster_group_id' => $clusterGroupId,
+        ]);
+
+        Report::query()
+            ->whereIn('id', $nearby->pluck('id')->all())
+            ->update([
+                'is_clustered' => true,
+                'cluster_group_id' => $clusterGroupId,
+            ]);
     }
 
     /**

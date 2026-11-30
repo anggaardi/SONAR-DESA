@@ -8,9 +8,9 @@ use App\Modules\Audit\Http\Controllers\AuditUploadController;
 use Illuminate\Support\Facades\Route;
 
 /*
- * Routes for Audit Upload, Review, and Gatekeeper (PRD v1.1 Batch 2).
+ * Routes for Audit Upload, Review, and Gatekeeper (PRD v1.1 Batch 2 & Adendum v1.2 F23 BPD Direct Publisher).
  */
-Route::middleware(['auth', 'village', 'role:desa'])->group(function () {
+Route::middleware(['auth', 'village', 'role:desa,bpd'])->group(function () {
     Route::get('/audits/create', [AuditUploadController::class, 'create'])->name('audits.create');
     Route::post('/audits', [AuditUploadController::class, 'store'])->name('audits.store');
     Route::get('/audits/{audit}', [AuditReviewController::class, 'show'])->name('audits.show');

@@ -1,15 +1,23 @@
 <script setup lang="ts">
-import { Head, Link, router, useForm } from '@inertiajs/vue3';
+// Ringkasan desa (/desa). docs/DESIGN.md §§7-10 & §14.
+// Structure: AppLayout + PageHeader ("Ringkasan" + purpose sentence) + 4 StatCards +
+// main 12-col row (ChartCard bar col-span-8 + ChartCard donut col-span-4 with ProgressList) +
+// bottom 2-col row (ListCard "Proyek perlu perhatian" + TableCard "Aktivitas terbaru").
+// Single primary button on the screen ("Unggah RAB"). All copy from lib/labels.ts, formats from lib/format.ts.
+
+import { Head, Link, router } from '@inertiajs/vue3';
 import { computed, onUnmounted, ref, watch } from 'vue';
-import Alert from '@/components/ui/Alert.vue';
 import Badge from '@/components/ui/Badge.vue';
 import Button from '@/components/ui/Button.vue';
-import Card from '@/components/ui/Card.vue';
-import EmptyState from '@/components/ui/EmptyState.vue';
-import Table from '@/components/ui/Table.vue';
-import PemdesLayout from '@/layouts/PemdesLayout.vue';
-import { formatDate, formatRupiah } from '@/lib/format';
-import { projectType } from '@/lib/labels';
+import ChartCard, { type BarDatum, type DonutSegment } from '@/components/ui/dashboard/ChartCard.vue';
+import ListCard, { type ListCardItem } from '@/components/ui/dashboard/ListCard.vue';
+import PageHeader from '@/components/ui/dashboard/PageHeader.vue';
+import ProgressList, { type ProgressListItem } from '@/components/ui/dashboard/ProgressList.vue';
+import StatCard from '@/components/ui/dashboard/StatCard.vue';
+import TableCard, { type TableCardColumn } from '@/components/ui/dashboard/TableCard.vue';
+import AppLayout from '@/layouts/AppLayout.vue';
+import { formatDate, formatNumber } from '@/lib/format';
+import { auditStatus, desaSummary, projectType } from '@/lib/labels';
 
 interface InProgressAuditItem {
     id: number;
@@ -74,118 +82,26 @@ interface Props {
 
 const props = defineProps<Props>();
 
-const quickFileInputRef = ref<HTMLInputElement | null>(null);
-const quickForm = useForm({
-    file: null as File | null,
-    use_sample: false,
-});
+const searchQuery = ref('');
+const selectedPeriod = ref('all');
+const chartSegment = ref('all');
 
-function handleQuickFileSelect(event: Event): void {
-    const target = event.target as HTMLInputElement;
-    const file = target.files?.[0];
-    if (!file) {
-        return;
-    }
-
-    const validTypes = ['application/pdf', 'image/jpeg', 'image/png', 'image/jpg'];
-    if (!validTypes.includes(file.type) && !file.name.match(/\.(pdf|jpe?g|png)$/i)) {
-        quickForm.setError('file', 'Format berkas harus berupa PDF, JPG, JPEG, atau PNG.');
-        return;
-    }
-
-    if (file.size > 10 * 1024 * 1024) {
-        quickForm.setError('file', 'Ukuran berkas maksimal 10 MB.');
-        return;
-    }
-
-    quickForm.clearErrors('file');
-    quickForm.file = file;
-    quickForm.use_sample = false;
-    quickForm.post('/audits', {
-        forceFormData: true,
-    });
-}
-
-function submitQuickSample(): void {
-    quickForm.clearErrors('file');
-    quickForm.file = null;
-    quickForm.use_sample = true;
-    quickForm.post('/audits');
-}
-
-const retryingAuditId = ref<number | null>(null);
-function retryAuditReading(auditId: number): void {
-    retryingAuditId.value = auditId;
-    router.post(
-        `/audits/${auditId}/retry`,
-        {},
-        {
-            preserveScroll: true,
-            onFinish: () => {
-                retryingAuditId.value = null;
-            },
-        },
-    );
-}
-
-const replaceFileInputRef = ref<HTMLInputElement | null>(null);
-const targetReplaceAuditId = ref<number | null>(null);
-const replacingAuditId = ref<number | null>(null);
-
-function triggerReplaceAuditFile(auditId: number): void {
-    targetReplaceAuditId.value = auditId;
-    if (replaceFileInputRef.value) {
-        replaceFileInputRef.value.value = '';
-        replaceFileInputRef.value.click();
-    }
-}
-
-function handleReplaceAuditFileChange(event: Event): void {
-    const target = event.target as HTMLInputElement;
-    const file = target.files?.[0];
-    const auditId = targetReplaceAuditId.value;
-    if (!file || !auditId) {
-        return;
-    }
-
-    replacingAuditId.value = auditId;
-    router.post(
-        `/audits/${auditId}/replace-file`,
-        { file },
-        {
-            forceFormData: true,
-            onFinish: () => {
-                replacingAuditId.value = null;
-                targetReplaceAuditId.value = null;
-            },
-        },
-    );
-}
-
-const deletingAuditId = ref<number | null>(null);
-function deleteAuditDocument(auditItem: InProgressAuditItem): void {
-    if (!confirm(`Yakin ingin menghapus dokumen RAB "${auditItem.file_name}"?`)) {
-        return;
-    }
-
-    deletingAuditId.value = auditItem.id;
-    router.delete(`/audits/${auditItem.id}`, {
-        preserveScroll: true,
-        onFinish: () => {
-            deletingAuditId.value = null;
-        },
-    });
-}
-
-const hasReadingAudits = computed(() => {
-    return (
+// Keep polling lightweight while any RAB document is still being read in the background.
+const hasReadingAudits = computed(
+    () =>
         (props.stats.audits_reading ?? 0) > 0 ||
-        (props.in_progress_audits?.some((a) => a.status === 'reading') ?? false)
-    );
-});
+        (props.in_progress_audits?.some((a) => a.status === 'reading') ?? false),
+);
 
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 const pollSeconds = ref(0);
+
+function stopPolling(): void {
+    if (pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+    }
+}
 
 function startPolling(): void {
     if (pollTimer) {
@@ -198,17 +114,8 @@ function startPolling(): void {
             stopPolling();
             return;
         }
-        router.reload({
-            only: ['stats', 'in_progress_audits'],
-        });
+        router.reload({ only: ['stats', 'in_progress_audits'] });
     }, 2000);
-}
-
-function stopPolling(): void {
-    if (pollTimer) {
-        clearInterval(pollTimer);
-        pollTimer = null;
-    }
 }
 
 watch(
@@ -227,510 +134,454 @@ onUnmounted(() => {
     stopPolling();
 });
 
-function formatReadDuration(ms?: number | null): string {
-    if (!ms || ms <= 0) {
-        return '';
-    }
-    if (ms < 1000) {
-        return `${ms} ms`;
-    }
-    return `${(ms / 1000).toFixed(1)} dtk`;
+const filteredProjects = computed(() => {
+    const q = searchQuery.value.trim().toLowerCase();
+    return props.projects.filter((project) => {
+        if (selectedPeriod.value !== 'all' && String(project.year) !== selectedPeriod.value) {
+            return false;
+        }
+        if (q !== '') {
+            const typeLabel = projectTypeLabel(project.type).toLowerCase();
+            return (
+                project.name.toLowerCase().includes(q) ||
+                project.fund_source.toLowerCase().includes(q) ||
+                typeLabel.includes(q)
+            );
+        }
+        return true;
+    });
+});
+
+const inReviewProjectsCount = computed(
+    () => props.projects.filter((project) => project.public_status === 'in_review').length,
+);
+
+const totalAuditsInProgress = computed(() => props.in_progress_audits?.length ?? 0);
+
+function projectTypeLabel(type: string): string {
+    return projectType[type as keyof typeof projectType] ?? type;
 }
 
-function auditBadgeColor(status: string): 'info' | 'warning' | 'positive' | 'negative' {
-    if (status === 'reading') {
-        return 'info';
-    }
-    if (status === 'needs_review') {
-        return 'warning';
-    }
-    if (status === 'ready') {
-        return 'positive';
-    }
-    return 'negative';
-}
-
-function auditBadgeText(auditItem: InProgressAuditItem): string {
-    if (auditItem.status === 'reading') {
-        return 'Sedang dibaca';
-    }
-    if (auditItem.status === 'needs_review') {
-        return `${auditItem.needs_check_count} perlu dicek`;
-    }
-    if (auditItem.status === 'ready') {
-        return 'Siap terbit';
-    }
-    return 'Belum terbaca';
-}
-
-const tableColumns = [
-    { key: 'name', label: 'Proyek fisik', isRowHeader: true },
-    { key: 'fund_source', label: 'Sumber dana' },
-    { key: 'progress', label: 'Progres fisik' },
-    { key: 'status', label: 'Status' },
-    { key: 'actions', label: 'Aksi', align: 'right' as const },
+// Bar chart: projects grouped by ProjectType (ready/published vs needs check/draft), max 2 series.
+const barSeries = [
+    { key: 'ready', label: desaSummary.charts.statusSeriesReady, color: 'primary' as const },
+    { key: 'pending', label: desaSummary.charts.statusSeriesPending, color: 'stroke' as const },
 ];
+
+const barChartData = computed<BarDatum[]>(() => {
+    const sourceProjects =
+        chartSegment.value === 'published'
+            ? filteredProjects.value.filter((p) => p.is_published)
+            : filteredProjects.value;
+
+    const buckets = new Map<string, { label: string; ready: number; pending: number }>();
+
+    for (const project of sourceProjects) {
+        const key = project.type || 'lainnya';
+        const existing = buckets.get(key) ?? {
+            label: projectTypeLabel(key),
+            ready: 0,
+            pending: 0,
+        };
+        if (project.is_published && project.public_status !== 'in_review') {
+            existing.ready += 1;
+        } else {
+            existing.pending += 1;
+        }
+        buckets.set(key, existing);
+    }
+
+    return Array.from(buckets.values()).map((bucket) => ({
+        label: bucket.label,
+        values: { ready: bucket.ready, pending: bucket.pending },
+    }));
+});
+
+// Donut chart: price-check & publication readiness breakdown.
+const readyOrPublishedCount = computed(() => props.stats.published_projects + (props.stats.audits_ready ?? 0));
+const needsCheckTotal = computed(() => props.stats.audits_needs_review + props.stats.audits_read_failed);
+const draftOrReadingTotal = computed(() => props.stats.draft_projects + (props.stats.audits_reading ?? 0));
+
+const donutSegments = computed<DonutSegment[]>(() => {
+    const segments: DonutSegment[] = [
+        {
+            label: desaSummary.charts.complianceReady,
+            value: readyOrPublishedCount.value,
+            valueLabel: formatNumber(readyOrPublishedCount.value),
+            color: 'primary',
+        },
+        {
+            label: desaSummary.charts.complianceNeedsCheck,
+            value: needsCheckTotal.value,
+            valueLabel: formatNumber(needsCheckTotal.value),
+            color: 'warning',
+        },
+        {
+            label: desaSummary.charts.complianceDraft,
+            value: draftOrReadingTotal.value,
+            valueLabel: formatNumber(draftOrReadingTotal.value),
+            color: 'muted',
+        },
+    ];
+    return segments.some((s) => s.value > 0) ? segments : [];
+});
+
+// ProgressList inside the donut card footer: share of projects by type.
+const typeDistribution = computed<ProgressListItem[]>(() => {
+    const total = filteredProjects.value.length;
+    if (total === 0) {
+        return [];
+    }
+    const counts = new Map<string, number>();
+    for (const p of filteredProjects.value) {
+        counts.set(p.type, (counts.get(p.type) ?? 0) + 1);
+    }
+    return Array.from(counts.entries()).map(([key, count]) => ({
+        label: projectTypeLabel(key),
+        percent: (count / total) * 100,
+        valueLabel: `${Math.round((count / total) * 100)}%`,
+        tone: 'primary',
+    }));
+});
+
+function isTechnicalFileName(name: string): boolean {
+    const trimmed = name.trim();
+    if (trimmed === '') {
+        return true;
+    }
+    return /\.(pdf|png|jpe?g|webp|xlsx?|csv)$/i.test(trimmed) || /^[a-z0-9_-]{12,}$/i.test(trimmed);
+}
+
+// ListCard: projects & audits needing attention ONLY (read_failed, needs_review, in_review; §8.5).
+const attentionItems = computed<ListCardItem[]>(() => {
+    const items: ListCardItem[] = [];
+    const projectByAuditId = new Map<number, ProjectItem>();
+    for (const p of props.projects) {
+        if (p.audit_id) {
+            projectByAuditId.set(p.audit_id, p);
+        }
+    }
+
+    for (const audit of props.in_progress_audits ?? []) {
+        if (audit.status !== 'needs_review' && audit.status !== 'read_failed') {
+            continue;
+        }
+
+        const linkedProject = projectByAuditId.get(audit.id);
+        const title = linkedProject?.name
+            ? linkedProject.name
+            : isTechnicalFileName(audit.file_name)
+              ? desaSummary.attention.unnamedDocument
+              : audit.file_name;
+
+        const badgeColor = audit.status === 'read_failed' ? 'negative' : 'warning';
+        const badgeLabel = auditStatus[audit.status as keyof typeof auditStatus] ?? auditStatus.needs_review;
+
+        const detail =
+            audit.status === 'read_failed'
+                ? desaSummary.attention.readFailedMeta
+                : desaSummary.attention.needsCheckMeta(audit.needs_check_count);
+        const subtitle = linkedProject?.name ? detail : `${detail} · ${audit.file_name}`;
+
+        items.push({
+            id: `audit-${audit.id}`,
+            title,
+            subtitle,
+            href: `/audits/${audit.id}`,
+            badgeLabel,
+            badgeColor,
+        });
+    }
+
+    for (const project of props.projects) {
+        if (project.public_status === 'in_review') {
+            items.push({
+                id: `project-${project.id}`,
+                title: project.name,
+                subtitle: `${projectTypeLabel(project.type)} · ${desaSummary.attention.inReviewMeta}`,
+                href: `/desa/projects/${project.id}/manage`,
+                badgeLabel: desaSummary.attention.inReviewBadge,
+                badgeColor: 'warning',
+            });
+        }
+    }
+
+    return items;
+});
+
+// TableCard: recent activity — max 4 columns, zero horizontal scroll (§8.6 & §8.11).
+const activityColumns: TableCardColumn[] = [
+    { key: 'project', label: desaSummary.activity.columns.project },
+    { key: 'progress', label: desaSummary.activity.columns.progress, align: 'right' },
+    { key: 'status', label: desaSummary.activity.columns.status },
+    { key: 'action', label: desaSummary.activity.columns.action, align: 'right' },
+];
+
+const recentProjects = computed(() => filteredProjects.value.slice(0, 6));
+
+const isFilteredEmpty = computed(() => props.projects.length > 0 && recentProjects.value.length === 0);
+
+function projectStatusBadge(project: ProjectItem): {
+    label: string;
+    color: 'positive' | 'warning' | 'info' | 'neutral';
+} {
+    if (project.public_status === 'in_review') {
+        return { label: desaSummary.activity.inReviewBadge, color: 'warning' };
+    }
+    if (project.public_status === 'reviewed') {
+        return { label: desaSummary.activity.reviewedBadge, color: 'info' };
+    }
+    if (project.is_published) {
+        return { label: desaSummary.activity.publishedBadge, color: 'positive' };
+    }
+    return { label: desaSummary.activity.draftBadge, color: 'neutral' };
+}
+
+function resetFilters(): void {
+    searchQuery.value = '';
+    selectedPeriod.value = 'all';
+    chartSegment.value = 'all';
+}
 </script>
 
 <template>
-    <PemdesLayout :village="village" active-nav="dashboard">
-        <Head :title="`Dashboard Pemerintah Desa - ${village.name}`" />
+    <AppLayout
+        v-model:search="searchQuery"
+        v-model:period="selectedPeriod"
+        active-nav="dashboard"
+        :village-name="village.name"
+        :village-slug="village.slug"
+        :regency="village.regency"
+        :unread-notifications="stats.pending_reports"
+        @filter="resetFilters"
+    >
+        <Head :title="`${desaSummary.title} · ${village.name}`" />
 
-        <template #breadcrumb>
-            <Link href="/" class="transition-colors hover:text-primary">Beranda</Link>
-            <span>/</span>
-            <span class="font-medium text-content">Dashboard Pemerintah {{ village.name }}</span>
-        </template>
+        <!-- PageHeader: H1 "Ringkasan" + kalimat fungsi (§9.2) + satu tombol primary -->
+        <PageHeader :title="desaSummary.title" :description="desaSummary.description">
+            <template #actions>
+                <Button :href="`/d/${village.slug}`" variant="secondary">
+                    {{ desaSummary.viewPublicAction }}
+                </Button>
+                <Button href="/audits/create" variant="primary">
+                    {{ desaSummary.uploadRabAction }}
+                </Button>
+            </template>
+        </PageHeader>
 
         <div class="flex flex-col gap-6">
-            <!-- Header -->
-            <div>
-                <h1 class="text-2xl font-semibold text-content md:text-3xl">Dashboard Pemerintah {{ village.name }}</h1>
-                <p class="mt-1 text-sm text-content-secondary">
-                    Kabupaten {{ village.regency }} &middot; Kelola dokumen RAB, penerbitan proyek, dan progres fisik.
-                </p>
-            </div>
-
-            <!-- Alerts -->
-            <div v-if="stats.audits_needs_review > 0 || stats.pending_reports > 0" class="flex flex-col gap-3">
-                <Alert v-if="stats.audits_needs_review > 0" color="warning" title="Dokumen RAB perlu diperiksa">
-                    Terdapat {{ stats.audits_needs_review }} dokumen RAB dengan baris kuning yang perlu diperiksa
-                    sebelum diterbitkan.
-                </Alert>
-                <Alert v-if="stats.pending_reports > 0" color="info" title="Laporan warga masuk">
-                    Ada {{ stats.pending_reports }} laporan Cek Spek dari warga untuk proyek desa ini.
-                </Alert>
-            </div>
-
-            <!-- Upload Card (Single primary CTA on this screen) -->
-            <section aria-labelledby="heading-upload-rab">
-                <Card padding="app">
-                    <div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-                        <div class="space-y-1.5">
-                            <h2 id="heading-upload-rab" class="text-base font-semibold text-content sm:text-lg">
-                                Unggah dokumen RAB
-                            </h2>
-                            <p class="max-w-2xl text-sm text-content-secondary">
-                                Unggah PDF atau foto RAB berstempel. Sistem membaca tabelnya dan membandingkan harga
-                                dengan standar harga Kabupaten {{ village.regency }}.
-                            </p>
-                            <p v-if="quickForm.errors.file" class="text-xs font-medium text-negative">
-                                {{ quickForm.errors.file }}
-                            </p>
-                        </div>
-
-                        <div class="flex flex-wrap items-center gap-2.5">
-                            <input
-                                ref="quickFileInputRef"
-                                type="file"
-                                accept=".pdf,application/pdf,image/jpeg,image/png,image/jpg"
-                                class="hidden"
-                                @change="handleQuickFileSelect"
-                            />
-                            <Button
-                                type="button"
-                                variant="primary"
-                                size="sm"
-                                :loading="quickForm.processing && !quickForm.use_sample"
-                                @click="quickFileInputRef?.click()"
-                            >
-                                Unggah dokumen RAB
-                            </Button>
-
-                            <Button
-                                v-if="ai_reader?.sample_available !== false"
-                                type="button"
-                                variant="secondary"
-                                size="sm"
-                                :loading="quickForm.processing && quickForm.use_sample"
-                                @click="submitQuickSample"
-                            >
-                                Uji contoh RAB Melati
-                            </Button>
-
-                            <Button variant="ghost" size="sm" href="/audits/create">Isi manual</Button>
-                        </div>
-                    </div>
-                </Card>
-            </section>
-
-            <!-- In-Progress Audits -->
+            <!-- Baris KPI: 4 StatCard (§7.4 & §8.1) -->
             <section
-                v-if="in_progress_audits && in_progress_audits.length > 0"
-                aria-labelledby="heading-dokumen-proses"
+                aria-label="Ringkasan angka utama"
+                class="grid grid-cols-1 items-stretch gap-4 sm:grid-cols-2 xl:grid-cols-4 xl:gap-6"
             >
-                <Card padding="app">
-                    <input
-                        ref="replaceFileInputRef"
-                        type="file"
-                        accept=".pdf,application/pdf,image/jpeg,image/png,image/jpg"
-                        class="hidden"
-                        @change="handleReplaceAuditFileChange"
-                    />
-                    <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                            <h2 id="heading-dokumen-proses" class="text-base font-semibold text-content sm:text-lg">
-                                Dokumen RAB dalam proses
-                            </h2>
-                            <p class="mt-0.5 text-xs text-content-secondary">
-                                Dokumen yang sedang dibaca atau perlu Anda periksa sebelum terbit.
-                            </p>
-                        </div>
-                        <div class="flex items-center gap-2">
-                            <Badge v-if="hasReadingAudits" color="info">Sedang dibaca…</Badge>
-                            <Badge color="neutral">{{ in_progress_audits.length }} dokumen</Badge>
-                        </div>
-                    </div>
-
-                    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                        <Card
-                            v-for="auditItem in in_progress_audits"
-                            :key="auditItem.id"
-                            padding="base"
-                            class="flex flex-col justify-between"
+                <StatCard
+                    :label="desaSummary.kpi.totalProjects"
+                    :value="formatNumber(stats.total_projects)"
+                    :comparison="
+                        desaSummary.kpi.totalProjectsComparison(stats.published_projects, stats.draft_projects)
+                    "
+                >
+                    <template #icon>
+                        <svg
+                            class="h-6 w-6"
+                            fill="none"
+                            viewBox="0 0 24 24"
+                            stroke="currentColor"
+                            stroke-width="1.75"
+                            aria-hidden="true"
                         >
-                            <div>
-                                <div class="flex items-start justify-between gap-2">
-                                    <h3
-                                        class="truncate text-sm font-semibold text-content"
-                                        :title="auditItem.file_name"
-                                    >
-                                        {{ auditItem.file_name }}
-                                    </h3>
-                                    <Badge :color="auditBadgeColor(auditItem.status)">
-                                        {{ auditBadgeText(auditItem) }}
-                                    </Badge>
-                                </div>
+                            <path
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                                d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"
+                            />
+                        </svg>
+                    </template>
+                </StatCard>
 
-                                <p class="mt-1 text-xs text-content-tertiary tabular-nums">
-                                    {{ auditItem.items_count }} baris &middot;
-                                    {{
-                                        auditItem.written_total_rp
-                                            ? formatRupiah(auditItem.written_total_rp)
-                                            : 'Total belum dihitung'
-                                    }}
-                                    <template v-if="auditItem.read_ms">
-                                        &middot; {{ formatReadDuration(auditItem.read_ms) }}
-                                    </template>
-                                </p>
+                <StatCard
+                    :label="desaSummary.kpi.needsCheck"
+                    :value="formatNumber(stats.audits_needs_review)"
+                    :comparison="desaSummary.kpi.needsCheckComparison(totalAuditsInProgress)"
+                    :delta="
+                        stats.audits_needs_review > 0
+                            ? { value: desaSummary.kpi.needsAttentionChip, direction: 'up', tone: 'negative' }
+                            : { value: desaSummary.kpi.allClearChip, direction: 'down', tone: 'positive' }
+                    "
+                >
+                    <template #icon>
+                        <svg
+                            class="h-6 w-6"
+                            fill="none"
+                            viewBox="0 0 24 24"
+                            stroke="currentColor"
+                            stroke-width="1.75"
+                            aria-hidden="true"
+                        >
+                            <path
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                                d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
+                            />
+                        </svg>
+                    </template>
+                </StatCard>
 
-                                <p
-                                    v-if="auditItem.status === 'read_failed' && auditItem.error_code"
-                                    class="mt-1.5 rounded-sm bg-negative-subtle px-2 py-1 text-xs text-negative"
-                                >
-                                    Kode: {{ auditItem.error_code }}
-                                </p>
-                            </div>
+                <StatCard
+                    :label="desaSummary.kpi.inReview"
+                    :value="formatNumber(inReviewProjectsCount)"
+                    :comparison="desaSummary.kpi.inReviewComparison(stats.published_projects)"
+                >
+                    <template #icon>
+                        <svg
+                            class="h-6 w-6"
+                            fill="none"
+                            viewBox="0 0 24 24"
+                            stroke="currentColor"
+                            stroke-width="1.75"
+                            aria-hidden="true"
+                        >
+                            <path
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                                d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"
+                            />
+                        </svg>
+                    </template>
+                </StatCard>
 
-                            <div
-                                class="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-stroke pt-3"
-                            >
-                                <span class="text-xs text-content-tertiary">
-                                    {{ auditItem.created_at ? formatDate(auditItem.created_at) : '' }}
-                                </span>
-                                <div class="flex flex-wrap items-center gap-1.5">
-                                    <Button
-                                        v-if="auditItem.status === 'read_failed'"
-                                        type="button"
-                                        variant="ghost"
-                                        size="sm"
-                                        :loading="retryingAuditId === auditItem.id"
-                                        @click="retryAuditReading(auditItem.id)"
-                                    >
-                                        {{ retryingAuditId === auditItem.id ? 'Memproses...' : 'Coba baca ulang' }}
-                                    </Button>
-                                    <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="sm"
-                                        :loading="replacingAuditId === auditItem.id"
-                                        @click="triggerReplaceAuditFile(auditItem.id)"
-                                    >
-                                        {{ replacingAuditId === auditItem.id ? 'Mengunggah...' : 'Ganti berkas' }}
-                                    </Button>
-                                    <Button
-                                        type="button"
-                                        variant="danger"
-                                        size="sm"
-                                        :loading="deletingAuditId === auditItem.id"
-                                        @click="deleteAuditDocument(auditItem)"
-                                    >
-                                        {{ deletingAuditId === auditItem.id ? 'Menghapus...' : 'Hapus' }}
-                                    </Button>
-                                    <Button :href="`/audits/${auditItem.id}`" variant="secondary" size="sm">
-                                        {{ auditItem.status === 'ready' ? 'Terbitkan' : 'Lanjutkan' }}
-                                    </Button>
-                                </div>
-                            </div>
-                        </Card>
-                    </div>
-                </Card>
+                <StatCard
+                    :label="desaSummary.kpi.newReports"
+                    :value="formatNumber(stats.pending_reports)"
+                    :comparison="desaSummary.kpi.newReportsComparison"
+                >
+                    <template #icon>
+                        <svg
+                            class="h-6 w-6"
+                            fill="none"
+                            viewBox="0 0 24 24"
+                            stroke="currentColor"
+                            stroke-width="1.75"
+                            aria-hidden="true"
+                        >
+                            <path
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                                d="M7 8h10M7 12h6m-9 8l3.5-3H19a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v14z"
+                            />
+                        </svg>
+                    </template>
+                </StatCard>
             </section>
 
-            <!-- Summary Stats -->
-            <section aria-labelledby="heading-ringkasan">
-                <h2 id="heading-ringkasan" class="sr-only">Ringkasan statistik proyek</h2>
-                <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
-                    <Card padding="app">
-                        <p class="text-sm font-medium text-content-secondary">Total proyek</p>
-                        <p class="mt-2 text-3xl font-bold text-content tabular-nums">
-                            {{ stats.total_projects }}
-                        </p>
-                        <p class="mt-1 text-xs text-content-tertiary">Semua kegiatan desa</p>
-                    </Card>
+            <!-- Baris utama: ChartCard batang (xl:col-span-8) + ChartCard donut (xl:col-span-4) (§7.4 & §8.3) -->
+            <section aria-label="Grafik pemeriksaan harga" class="grid grid-cols-1 items-stretch gap-6 xl:grid-cols-12">
+                <div class="xl:col-span-8">
+                    <ChartCard
+                        type="bar"
+                        :title="desaSummary.charts.statusTitle"
+                        :subtitle="desaSummary.charts.statusSubtitle"
+                        :series="barSeries"
+                        :bar-data="barChartData"
+                        :segments="[...desaSummary.charts.statusSegments]"
+                        :active-segment="chartSegment"
+                        :summary-label="desaSummary.charts.statusSummaryLabel"
+                        :summary-value="formatNumber(filteredProjects.length)"
+                        @update:active-segment="chartSegment = $event"
+                    />
+                </div>
 
-                    <Card padding="app">
-                        <p class="text-sm font-medium text-content-secondary">Proyek terbit</p>
-                        <p class="mt-2 text-3xl font-bold text-primary tabular-nums">
-                            {{ stats.published_projects }}
-                        </p>
-                        <p class="mt-1 text-xs text-content-tertiary">Bisa dibuka warga via QR</p>
-                    </Card>
-
-                    <Card padding="app">
-                        <p class="text-sm font-medium text-content-secondary">Draf proyek</p>
-                        <p class="mt-2 text-3xl font-bold text-content-secondary tabular-nums">
-                            {{ stats.draft_projects }}
-                        </p>
-                        <p class="mt-1 text-xs text-content-tertiary">Dalam pemeriksaan RAB</p>
-                    </Card>
-
-                    <Card padding="app">
-                        <p class="text-sm font-medium text-content-secondary">Laporan warga</p>
-                        <p class="mt-2 text-3xl font-bold text-content tabular-nums">
-                            {{ stats.pending_reports }}
-                        </p>
-                        <p class="mt-1 text-xs text-content-tertiary">Hasil Cek Spek lapangan</p>
-                    </Card>
+                <div class="xl:col-span-4">
+                    <ChartCard
+                        type="donut"
+                        :title="desaSummary.charts.complianceTitle"
+                        :subtitle="desaSummary.charts.complianceSubtitle"
+                        :donut-segments="donutSegments"
+                        :donut-center-label="desaSummary.charts.complianceCenterLabel"
+                    >
+                        <template #footer>
+                            <ProgressList :items="typeDistribution" />
+                        </template>
+                    </ChartCard>
                 </div>
             </section>
 
-            <!-- Projects List -->
-            <section id="daftar-proyek" aria-labelledby="heading-proyek">
-                <Card padding="app">
-                    <div class="mb-4 flex items-center justify-between">
-                        <div>
-                            <h2 id="heading-proyek" class="text-lg font-semibold text-content">Daftar proyek fisik</h2>
-                            <p class="mt-0.5 text-xs text-content-secondary">
-                                Proyek pembangunan fisik yang tercatat di {{ village.name }}.
-                            </p>
-                        </div>
-                        <Badge color="neutral">{{ projects.length }} proyek</Badge>
-                    </div>
+            <!-- Baris bawah: ListCard proyek perlu perhatian + TableCard aktivitas terbaru (§7.4, §8.5, §8.6) -->
+            <section
+                id="daftar-proyek"
+                aria-label="Daftar kerja desa"
+                class="grid grid-cols-1 items-stretch gap-6 lg:grid-cols-2"
+            >
+                <ListCard
+                    :title="desaSummary.attention.title"
+                    :subtitle="desaSummary.attention.subtitle"
+                    :items="attentionItems"
+                    :max-items="5"
+                    view-all-href="/audits/create"
+                    :view-all-label="desaSummary.attention.viewAll"
+                    :empty-title="desaSummary.attention.emptyTitle"
+                    :empty-description="desaSummary.attention.emptyDescription"
+                />
 
-                    <EmptyState
-                        v-if="projects.length === 0"
-                        illustration="plang-empty"
-                        title="Belum ada proyek terdaftar"
-                        description="Mulai dengan mengunggah dokumen RAB proyek desa di atas."
-                    >
-                        <Button variant="secondary" href="/audits/create">Unggah dokumen RAB</Button>
-                    </EmptyState>
-
-                    <template v-else>
-                        <!-- Desktop Table -->
-                        <div class="hidden sm:block">
-                            <Table :columns="tableColumns" caption="Daftar proyek fisik desa">
-                                <tr
-                                    v-for="project in projects"
-                                    :key="project.id"
-                                    class="transition-colors hover:bg-surface-muted"
-                                >
-                                    <td class="px-4 py-3">
-                                        <p class="font-medium text-content">{{ project.name }}</p>
-                                        <p class="text-xs text-content-tertiary">
-                                            {{ projectType[project.type as keyof typeof projectType] ?? project.type }}
-                                            &middot; Tahun {{ project.year }}
-                                        </p>
-                                    </td>
-                                    <td class="px-4 py-3 text-sm text-content-secondary">
-                                        {{ project.fund_source }}
-                                    </td>
-                                    <td class="px-4 py-3 text-sm tabular-nums">
-                                        <div class="flex items-center gap-2">
-                                            <span class="font-medium text-content">{{ project.progress_pct }}%</span>
-                                            <span v-if="project.photos_count > 0" class="text-xs text-content-tertiary">
-                                                ({{ project.photos_count }} foto)
-                                            </span>
-                                        </div>
-                                    </td>
-                                    <td class="px-4 py-3">
-                                        <Badge :color="project.is_published ? 'positive' : 'neutral'">
-                                            {{ project.is_published ? 'Terbit' : 'Draf' }}
-                                        </Badge>
-                                    </td>
-                                    <td class="px-4 py-3 text-right">
-                                        <div class="flex items-center justify-end gap-1.5">
-                                            <Link
-                                                v-if="project.audit_id && !project.is_published"
-                                                :href="`/audits/${project.audit_id}`"
-                                                class="inline-flex h-9 w-9 items-center justify-center rounded-md border border-warning-border bg-warning-subtle text-warning transition-colors hover:bg-warning hover:text-content-inverse focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
-                                                title="Periksa & terbitkan RAB"
-                                                aria-label="Periksa dan terbitkan RAB"
-                                            >
-                                                <svg
-                                                    class="h-4 w-4"
-                                                    fill="none"
-                                                    viewBox="0 0 24 24"
-                                                    stroke="currentColor"
-                                                    aria-hidden="true"
-                                                >
-                                                    <path
-                                                        stroke-linecap="round"
-                                                        stroke-linejoin="round"
-                                                        stroke-width="2"
-                                                        d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"
-                                                    />
-                                                </svg>
-                                            </Link>
-
-                                            <Link
-                                                :href="`/desa/projects/${project.id}`"
-                                                class="inline-flex h-9 w-9 items-center justify-center rounded-md border border-primary/30 bg-primary-subtle text-primary transition-colors hover:bg-primary hover:text-content-inverse focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
-                                                title="Kelola proyek"
-                                                aria-label="Kelola proyek"
-                                            >
-                                                <svg
-                                                    class="h-4 w-4"
-                                                    fill="none"
-                                                    viewBox="0 0 24 24"
-                                                    stroke="currentColor"
-                                                    aria-hidden="true"
-                                                >
-                                                    <path
-                                                        stroke-linecap="round"
-                                                        stroke-linejoin="round"
-                                                        stroke-width="2"
-                                                        d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4"
-                                                    />
-                                                </svg>
-                                            </Link>
-
-                                            <Link
-                                                v-if="project.is_published"
-                                                :href="`/p/${project.slug}`"
-                                                class="inline-flex h-9 w-9 items-center justify-center rounded-md border border-stroke-strong bg-surface text-content-secondary transition-colors hover:bg-surface-muted hover:text-content focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
-                                                title="Lihat halaman publik"
-                                                aria-label="Lihat halaman publik"
-                                            >
-                                                <svg
-                                                    class="h-4 w-4"
-                                                    fill="none"
-                                                    viewBox="0 0 24 24"
-                                                    stroke="currentColor"
-                                                    aria-hidden="true"
-                                                >
-                                                    <path
-                                                        stroke-linecap="round"
-                                                        stroke-linejoin="round"
-                                                        stroke-width="2"
-                                                        d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
-                                                    />
-                                                    <path
-                                                        stroke-linecap="round"
-                                                        stroke-linejoin="round"
-                                                        stroke-width="2"
-                                                        d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"
-                                                    />
-                                                </svg>
-                                            </Link>
-
-                                            <Link
-                                                v-if="project.is_published"
-                                                :href="`/projects/${project.id}/qr`"
-                                                class="inline-flex h-9 w-9 items-center justify-center rounded-md border border-stroke-strong bg-surface text-content-secondary transition-colors hover:bg-surface-muted hover:text-content focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
-                                                title="Cetak poster QR"
-                                                aria-label="Cetak poster QR"
-                                            >
-                                                <svg
-                                                    class="h-4 w-4"
-                                                    fill="none"
-                                                    viewBox="0 0 24 24"
-                                                    stroke="currentColor"
-                                                    aria-hidden="true"
-                                                >
-                                                    <path
-                                                        stroke-linecap="round"
-                                                        stroke-linejoin="round"
-                                                        stroke-width="2"
-                                                        d="M4 3h5a1 1 0 011 1v5a1 1 0 01-1 1H4a1 1 0 01-1-1V4a1 1 0 011-1zM15 3h5a1 1 0 011 1v5a1 1 0 01-1 1h-5a1 1 0 01-1-1V4a1 1 0 011-1zM4 14h5a1 1 0 011 1v5a1 1 0 01-1 1H4a1 1 0 01-1-1v-5a1 1 0 011-1zM14 14h3v3M21 14v.01M14 21h.01M17 21h4v-4"
-                                                    />
-                                                </svg>
-                                            </Link>
-                                        </div>
-                                    </td>
-                                </tr>
-                            </Table>
-                        </div>
-
-                        <!-- Mobile Card List -->
-                        <div class="flex flex-col gap-3 sm:hidden">
-                            <Card v-for="project in projects" :key="project.id" padding="base" surface="subtle">
-                                <div class="flex items-start justify-between gap-2">
-                                    <div>
-                                        <p class="font-medium text-content">{{ project.name }}</p>
-                                        <p class="mt-0.5 text-xs text-content-tertiary">
-                                            {{ projectType[project.type as keyof typeof projectType] ?? project.type }}
-                                            &middot; Tahun {{ project.year }}
-                                        </p>
-                                    </div>
-                                    <Badge :color="project.is_published ? 'positive' : 'neutral'">
-                                        {{ project.is_published ? 'Terbit' : 'Draf' }}
-                                    </Badge>
-                                </div>
-
-                                <div class="mt-3 grid grid-cols-2 gap-2 border-t border-stroke pt-2.5 text-xs">
-                                    <div>
-                                        <span class="text-content-secondary">Sumber dana:</span>
-                                        <p class="font-medium text-content">{{ project.fund_source }}</p>
-                                    </div>
-                                    <div>
-                                        <span class="text-content-secondary">Progres fisik:</span>
-                                        <p class="font-medium text-content tabular-nums">
-                                            {{ project.progress_pct }}%
-                                            <span v-if="project.photos_count > 0" class="text-content-tertiary">
-                                                ({{ project.photos_count }} foto)
-                                            </span>
-                                        </p>
-                                    </div>
-                                </div>
-
-                                <div
-                                    class="mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-stroke pt-2.5"
-                                >
-                                    <Button
-                                        v-if="project.audit_id && !project.is_published"
-                                        :href="`/audits/${project.audit_id}`"
-                                        variant="secondary"
-                                        size="sm"
-                                    >
-                                        Periksa RAB
-                                    </Button>
-                                    <Button :href="`/desa/projects/${project.id}`" variant="secondary" size="sm">
-                                        Kelola
-                                    </Button>
-                                    <Button
-                                        v-if="project.is_published"
-                                        :href="`/p/${project.slug}`"
-                                        variant="ghost"
-                                        size="sm"
-                                    >
-                                        Publik
-                                    </Button>
-                                    <Button
-                                        v-if="project.is_published"
-                                        :href="`/projects/${project.id}/qr`"
-                                        variant="ghost"
-                                        size="sm"
-                                    >
-                                        Poster QR
-                                    </Button>
-                                </div>
-                            </Card>
-                        </div>
+                <TableCard
+                    :title="desaSummary.activity.title"
+                    :subtitle="desaSummary.activity.subtitle"
+                    :columns="activityColumns"
+                    :caption="desaSummary.activity.caption"
+                    :is-empty="recentProjects.length === 0"
+                    :empty-title="
+                        isFilteredEmpty ? desaSummary.activity.emptyFilteredTitle : desaSummary.activity.emptyTitle
+                    "
+                    :empty-description="
+                        isFilteredEmpty
+                            ? desaSummary.activity.emptyFilteredDescription
+                            : desaSummary.activity.emptyDescription
+                    "
+                    :view-all-href="`/d/${village.slug}`"
+                    :view-all-label="desaSummary.activity.viewAll"
+                >
+                    <template v-if="isFilteredEmpty" #emptyAction>
+                        <Button type="button" variant="secondary" size="sm" @click="resetFilters">
+                            {{ desaSummary.activity.clearFilter }}
+                        </Button>
                     </template>
-                </Card>
+
+                    <tr v-for="project in recentProjects" :key="project.id">
+                        <td :data-label="desaSummary.activity.columns.project" class="max-w-0 px-3 py-3">
+                            <p class="truncate font-medium text-content">{{ project.name }}</p>
+                            <p class="truncate text-sm text-content-secondary">
+                                {{ project.fund_source }}
+                                <template v-if="project.published_at">
+                                    · {{ formatDate(project.published_at) }}
+                                </template>
+                            </p>
+                        </td>
+                        <td
+                            :data-label="desaSummary.activity.columns.progress"
+                            class="px-3 py-3 text-right font-medium whitespace-nowrap text-content tabular-nums"
+                        >
+                            {{ formatNumber(project.progress_pct) }}%
+                        </td>
+                        <td :data-label="desaSummary.activity.columns.status" class="px-3 py-3 whitespace-nowrap">
+                            <Badge :color="projectStatusBadge(project).color">
+                                {{ projectStatusBadge(project).label }}
+                            </Badge>
+                        </td>
+                        <td
+                            :data-label="desaSummary.activity.columns.action"
+                            class="px-3 py-3 text-right whitespace-nowrap"
+                        >
+                            <Link
+                                :href="`/desa/projects/${project.id}/manage`"
+                                class="text-sm font-medium whitespace-nowrap text-primary transition-colors hover:text-primary-hover"
+                            >
+                                {{ desaSummary.activity.manageAction }}
+                            </Link>
+                        </td>
+                    </tr>
+                </TableCard>
             </section>
         </div>
-    </PemdesLayout>
+    </AppLayout>
 </template>

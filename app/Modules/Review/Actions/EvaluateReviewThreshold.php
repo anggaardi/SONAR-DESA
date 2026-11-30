@@ -51,7 +51,7 @@ final readonly class EvaluateReviewThreshold
             $validMismatches = Report::query()
                 ->where('project_id', $project->id)
                 ->where('cycle_id', $cycle->id)
-                ->where('kind', ReportKind::Mismatch)
+                ->whereIn('kind', ReportKind::thresholdKinds())
                 ->whereNull('invalid_reason')
                 ->whereNull('superseded_by')
                 ->get(['user_id', 'device_hash']);

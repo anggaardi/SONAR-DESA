@@ -1,13 +1,28 @@
 <script setup lang="ts">
-import { Head, Link, router, useForm } from '@inertiajs/vue3';
-import { computed, nextTick, ref } from 'vue';
+// Halaman "Tinjauan BPD" (/bpd). docs/DESIGN.md §§6, 7, 8, 9, 10.
+// - PageHeader: H1 "Tinjauan BPD" + kalimat fungsi (§9.2).
+// - KPI antrean: 4 StatCards seragam (§8.1).
+// - Table proyek dalam tinjauan (stack-on-mobile) dengan Badge status, PriceLabel, dan aksi "Beri catatan".
+// - Panel temuan & form catatan resmi BPD + Dialog catatan lanjutan & riwayat perubahan (CCO).
+// - Satu tombol primary di seluruh layar ("Beri catatan" submit).
+
+import { Head, router, useForm } from '@inertiajs/vue3';
+import { computed, ref } from 'vue';
 import Alert from '@/components/ui/Alert.vue';
 import Badge from '@/components/ui/Badge.vue';
 import Button from '@/components/ui/Button.vue';
+import Card from '@/components/ui/Card.vue';
+import CardHeader from '@/components/ui/dashboard/CardHeader.vue';
+import PageHeader from '@/components/ui/dashboard/PageHeader.vue';
+import StatCard from '@/components/ui/dashboard/StatCard.vue';
+import Dialog from '@/components/ui/Dialog.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
+import PriceLabel from '@/components/ui/PriceLabel.vue';
+import SummaryList from '@/components/ui/SummaryList.vue';
+import Table from '@/components/ui/Table.vue';
 import AppLayout from '@/layouts/AppLayout.vue';
-import { formatDate, formatDateTime, formatRupiah } from '@/lib/format';
-import { priceLabel, publicStatus, reviewOutcome, type ReviewOutcome } from '@/lib/labels';
+import { formatDate, formatDateTime, formatNumber, formatPercentAbove, formatRupiah } from '@/lib/format';
+import { bpdReview, publicStatus, reviewOutcome, type ReviewOutcome } from '@/lib/labels';
 
 interface ProjectRow {
     id: number;
@@ -85,10 +100,29 @@ const props = defineProps<{
     threshold: number;
 }>();
 
-const currentBudgetYear = new Date().getFullYear();
-
 const projectSearch = ref('');
 const projectFilter = ref<ProjectFilterKey>('all');
+const selectedPeriod = ref('all');
+
+const inReviewCount = computed(() => props.projects.filter((p) => p.public_status === 'in_review').length);
+const totalUnreadReports = computed(() => props.projects.reduce((sum, p) => sum + p.unread_count, 0));
+const totalAboveStandardItems = computed(() => props.projects.reduce((sum, p) => sum + p.above_standard_count, 0));
+
+const filterOptions: { key: ProjectFilterKey; label: string }[] = [
+    { key: 'all', label: bpdReview.filters.all },
+    { key: 'in_review', label: bpdReview.filters.in_review },
+    { key: 'unread', label: bpdReview.filters.unread },
+    { key: 'above_standard', label: bpdReview.filters.above_standard },
+    { key: 'reviewed', label: bpdReview.filters.reviewed },
+];
+
+const tableColumns = [
+    { key: 'project', label: bpdReview.columns.project },
+    { key: 'status', label: bpdReview.columns.status },
+    { key: 'priceCheck', label: bpdReview.columns.priceCheck },
+    { key: 'reports', label: bpdReview.columns.reports, align: 'right' as const },
+    { key: 'action', label: bpdReview.columns.action, align: 'right' as const },
+];
 
 const filteredProjects = computed(() => {
     const query = projectSearch.value.trim().toLowerCase();
@@ -113,1405 +147,525 @@ const filteredProjects = computed(() => {
     });
 });
 
-const projectFilterTabs = computed(() => [
-    { key: 'all' as const, label: 'Semua', count: props.projects.length },
-    {
-        key: 'in_review' as const,
-        label: 'Sidang pleno',
-        count: props.projects.filter((p) => p.public_status === 'in_review').length,
-    },
-    {
-        key: 'unread' as const,
-        label: 'Laporan baru',
-        count: props.projects.filter((p) => p.unread_count > 0).length,
-    },
-    {
-        key: 'above_standard' as const,
-        label: 'Di atas SSH',
-        count: props.projects.filter((p) => p.above_standard_count > 0).length,
-    },
-    {
-        key: 'reviewed' as const,
-        label: 'Selesai ditinjau',
-        count: props.projects.filter((p) => p.public_status === 'reviewed').length,
-    },
-]);
+const isFilteredEmpty = computed(() => props.projects.length > 0 && filteredProjects.value.length === 0);
 
-const selectedUnreadCount = computed(() => {
-    const list = props.selectedProject?.reports ?? [];
-    return list.filter((r) => r.is_new && !r.superseded).length;
-});
-
-const selectedValidMismatchCount = computed(() => {
-    if (!props.selectedProject) return 0;
-    if (typeof props.selectedProject.valid_mismatch_count === 'number') {
-        return props.selectedProject.valid_mismatch_count;
+function statusBadge(project: ProjectRow): { label: string; color: 'warning' | 'info' | 'neutral' } {
+    if (project.public_status === 'in_review') {
+        return { label: bpdReview.statusInReview, color: 'warning' };
     }
-    const row = props.projects.find((p) => p.id === props.selectedProject?.id);
-    return row?.valid_mismatch_count ?? 0;
-});
+    if (project.public_status === 'reviewed') {
+        return { label: bpdReview.statusReviewed, color: 'info' };
+    }
+    return { label: bpdReview.statusNone, color: 'neutral' };
+}
 
-const thresholdSteps = computed(() => {
-    const count = Math.max(1, props.threshold);
-    return Array.from({ length: count }, (_, idx) => idx + 1);
-});
+function selectProject(projectId: number): void {
+    router.get('/bpd', { project: projectId }, { preserveState: true, preserveScroll: true });
+}
 
-const outcomeForm = useForm<{ result: ReviewOutcome; note: string }>({
+function resetFilters(): void {
+    projectSearch.value = '';
+    projectFilter.value = 'all';
+    selectedPeriod.value = 'all';
+}
+
+// Outcome form ("Beri catatan")
+const outcomeForm = useForm<{
+    result: ReviewOutcome;
+    note: string;
+}>({
     result: 'followed_up',
     note: '',
 });
 
-// Native <dialog> untuk Catatan Susulan & Rincian Revisi CCO (DESIGN.md §6B)
-const followUpDialogRef = ref<HTMLDialogElement | null>(null);
-const activeNoteCycleId = ref<number | null>(null);
-const followUpForm = useForm({ note: '' });
-
-const ccoDialogRef = ref<HTMLDialogElement | null>(null);
-const isDialogOpen = ref(false);
-
-// DESIGN.md §6 & §12: Hanya satu tombol `primary` per layar.
-const hasOutcomePrimaryButton = computed(
-    () => props.selectedProject?.public_status === 'in_review' && !isDialogOpen.value,
-);
-
-const stats = computed(() => {
-    const totalProjects = props.projects.length;
-    const inReviewCount = props.projects.filter((p) => p.public_status === 'in_review').length;
-    const reviewedCount = props.projects.filter((p) => p.public_status === 'reviewed').length;
-    const unreadReportsCount = props.projects.reduce((sum, p) => sum + p.unread_count, 0);
-    const aboveStandardProjectsCount = props.projects.filter((p) => p.above_standard_count > 0).length;
-
-    return {
-        totalProjects,
-        inReviewCount,
-        reviewedCount,
-        unreadReportsCount,
-        aboveStandardProjectsCount,
-    };
-});
-
-function toggleKpiFilter(target: ProjectFilterKey): void {
-    projectFilter.value = projectFilter.value === target ? 'all' : target;
-}
-
-function selectProject(id: number): void {
-    router.get('/bpd', { project: id }, { preserveScroll: true });
-}
-
 function submitOutcome(): void {
-    if (!props.selectedProject) return;
+    if (!props.selectedProject) {
+        return;
+    }
     outcomeForm.post(`/bpd/projects/${props.selectedProject.id}/outcome`, {
         preserveScroll: true,
-        onSuccess: () => outcomeForm.reset(),
-    });
-}
-
-async function openFollowUpDialog(cycleId: number): Promise<void> {
-    activeNoteCycleId.value = cycleId;
-    followUpForm.reset();
-    followUpForm.clearErrors();
-    isDialogOpen.value = true;
-    await nextTick();
-    followUpDialogRef.value?.showModal();
-}
-
-function closeFollowUpDialog(): void {
-    followUpDialogRef.value?.close();
-    activeNoteCycleId.value = null;
-    isDialogOpen.value = false;
-}
-
-function submitFollowUp(): void {
-    if (activeNoteCycleId.value === null) return;
-    followUpForm.post(`/bpd/cycles/${activeNoteCycleId.value}/notes`, {
-        preserveScroll: true,
         onSuccess: () => {
-            followUpForm.reset();
-            closeFollowUpDialog();
+            outcomeForm.reset('note');
         },
     });
 }
 
-async function openCcoDialog(): Promise<void> {
-    isDialogOpen.value = true;
-    await nextTick();
-    ccoDialogRef.value?.showModal();
+// Follow-up note dialog
+const followUpCycleId = ref<number | null>(null);
+const followUpForm = useForm({ note: '' });
+
+function openFollowUpDialog(cycleId: number): void {
+    followUpCycleId.value = cycleId;
+    followUpForm.reset();
+    followUpForm.clearErrors();
 }
 
-function closeCcoDialog(): void {
-    ccoDialogRef.value?.close();
-    isDialogOpen.value = false;
-}
-
-function handleDialogBackdropClick(event: MouseEvent, closeFn: () => void): void {
-    if (event.target === event.currentTarget) {
-        closeFn();
+function submitFollowUpNote(): void {
+    if (!followUpCycleId.value) {
+        return;
     }
+    followUpForm.post(`/bpd/cycles/${followUpCycleId.value}/notes`, {
+        preserveScroll: true,
+        onSuccess: () => {
+            followUpCycleId.value = null;
+            followUpForm.reset();
+        },
+    });
 }
+
+// CCO changes dialog
+const showCcoDialog = ref(false);
+
+const selectedStatusNotice = computed(() => {
+    const p = props.selectedProject;
+    if (!p) {
+        return null;
+    }
+    if (p.public_status === 'in_review' && p.in_review_since) {
+        return { color: 'warning' as const, text: publicStatus.in_review(p.in_review_since) };
+    }
+    if (p.public_status === 'reviewed') {
+        const latestResult = p.closed_cycles[0]?.result;
+        return {
+            color: 'info' as const,
+            text: latestResult ? publicStatus.reviewed(latestResult) : bpdReview.statusReviewed,
+        };
+    }
+    return null;
+});
 </script>
 
 <template>
-    <AppLayout>
-        <Head :title="`Dashboard Pengawasan BPD — ${village.name}`" />
+    <AppLayout
+        v-model:search="projectSearch"
+        v-model:period="selectedPeriod"
+        active-nav="bpd-review"
+        :village-name="village.name"
+        :village-slug="village.slug"
+        :regency="village.regency ?? ''"
+        :unread-notifications="totalUnreadReports"
+        @filter="resetFilters"
+    >
+        <Head :title="`${bpdReview.title} · ${village.name}`" />
 
-        <template #breadcrumb>
-            <Link href="/" class="transition-colors hover:text-primary">Beranda</Link>
-            <span>/</span>
-            <span class="font-semibold text-content">Pengawasan BPD {{ village.name }}</span>
-        </template>
-
-        <template #headerActions>
-            <Button variant="secondary" size="sm" :href="`/d/${village.slug}`">
-                <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-                    <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="1.8"
-                        d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
-                    />
-                    <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="1.8"
-                        d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"
-                    />
-                </svg>
-                <span>Papan publik desa</span>
-            </Button>
-        </template>
-
-        <template #nav>
-            <Link
-                href="/bpd"
-                class="flex min-h-11 items-center gap-3 rounded-lg bg-primary-subtle px-3 py-2 text-sm font-semibold text-primary transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
-            >
-                <svg class="h-5 w-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-                    <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="1.8"
-                        d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"
-                    />
-                </svg>
-                <span>Siklus tinjauan BPD</span>
-            </Link>
-            <Link
-                href="/bpd/reports"
-                class="flex min-h-11 items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm font-medium text-content-secondary transition-colors hover:bg-surface-muted hover:text-content focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
-            >
-                <span class="flex items-center gap-3"
-                    >-
-                    <svg
-                        class="h-5 w-5 shrink-0"
-                        fill="none"
-                        viewBox="0 0 24 24"
-                        stroke="currentColor"
-                        aria-hidden="true"
-                    >
-                        <path
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                            stroke-width="1.8"
-                            d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z"
-                        />
-                    </svg>
-                    <span>Kotak warga</span>
-                </span>
-                <Badge v-if="stats.unreadReportsCount > 0" color="info">{{ stats.unreadReportsCount }} baru</Badge>
-            </Link>
-            <Link
-                href="/bpd#daftar-proyek-bpd"
-                class="flex min-h-11 items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-content-secondary transition-colors hover:bg-surface-muted hover:text-content focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
-            >
-                <svg class="h-5 w-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-                    <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="1.8"
-                        d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"
-                    />
-                </svg>
-                <span>Daftar proyek desa</span>
-            </Link>
-            <Link
-                :href="`/d/${village.slug}`"
-                class="flex min-h-11 items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-content-secondary transition-colors hover:bg-surface-muted hover:text-content focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
-            >
-                <svg class="h-5 w-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-                    <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="1.8"
-                        d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
-                    />
-                    <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="1.8"
-                        d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"
-                    />
-                </svg>
-                <span>Papan publik desa</span>
-            </Link>
-        </template>
-
-        <template #sidebarFooter>
-            <div class="flex items-center justify-between gap-2 text-xs text-content-secondary">
-                <div class="flex min-w-0 flex-col">
-                    <span class="truncate font-semibold text-content">{{ village.name }}</span>
-                    <span class="truncate text-content-tertiary">
-                        {{ village.regency ? `Kab. ${village.regency}` : 'Badan Permusyawaratan Desa' }}
-                    </span>
-                </div>
-                <Link
-                    href="/logout"
-                    method="post"
-                    as="button"
-                    class="font-semibold text-negative underline-offset-2 hover:underline"
-                >
-                    Keluar
-                </Link>
-            </div>
-        </template>
+        <PageHeader :title="bpdReview.title" :description="bpdReview.description">
+            <template #actions>
+                <Button href="/bpd/reports" variant="secondary">
+                    {{ bpdReview.viewReportsAction }}
+                </Button>
+            </template>
+        </PageHeader>
 
         <div class="flex flex-col gap-6">
-            <!-- HeroBanner SIM-BPD Venice Blue (DESIGN.md §6C: rounded-2xl bg-primary text-content-inverse p-6, tombol di atas banner memakai secondary putih) -->
+            <!-- Baris KPI antrean: 4 StatCard (§7.4 & §8.1) -->
             <section
-                class="rounded-2xl bg-primary p-6 text-content-inverse shadow-xs"
-                aria-labelledby="heading-hero-bpd"
+                aria-label="Ringkasan antrean tinjauan BPD"
+                class="grid grid-cols-1 items-stretch gap-4 sm:grid-cols-2 xl:grid-cols-4 xl:gap-6"
             >
-                <div class="flex flex-col justify-between gap-6 lg:flex-row lg:items-center">
-                    <div class="space-y-3">
-                        <div class="flex flex-wrap items-center gap-2">
-                            <span
-                                class="inline-flex items-center gap-2 rounded-full border border-stroke-strong bg-primary-hover px-3 py-1 text-sm font-semibold text-content-inverse"
-                            >
-                                <span
-                                    :class="[
-                                        'h-2 w-2 rounded-full',
-                                        stats.inReviewCount > 0 ? 'bg-warning-solid' : 'bg-positive-solid',
-                                    ]"
-                                    aria-hidden="true"
-                                />
-                                <span>SK-BPD Aktif &middot; TA {{ currentBudgetYear }}</span>
-                            </span>
-                            <span
-                                v-if="village.regency"
-                                class="inline-flex items-center gap-1.5 rounded-full bg-primary-hover px-3 py-1 text-sm font-medium text-content-inverse"
-                            >
-                                <svg
-                                    class="h-4 w-4 text-content-inverse"
-                                    fill="none"
-                                    viewBox="0 0 24 24"
-                                    stroke="currentColor"
-                                    aria-hidden="true"
-                                >
-                                    <path
-                                        stroke-linecap="round"
-                                        stroke-linejoin="round"
-                                        stroke-width="1.8"
-                                        d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"
-                                    />
-                                    <path
-                                        stroke-linecap="round"
-                                        stroke-linejoin="round"
-                                        stroke-width="1.8"
-                                        d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"
-                                    />
-                                </svg>
-                                <span>Kab. {{ village.regency }}</span>
-                            </span>
-                            <span
-                                class="inline-flex items-center gap-1.5 rounded-full bg-primary-hover px-3 py-1 text-sm font-medium text-content-inverse tabular-nums"
-                            >
-                                <span>Ambang tinjauan: &ge; {{ threshold }} selisih valid</span>
-                            </span>
-                        </div>
-
-                        <div>
-                            <h1 id="heading-hero-bpd" class="text-2xl font-bold text-content-inverse sm:text-3xl">
-                                Pengawasan BPD {{ village.name }}
-                            </h1>
-                            <p class="mt-1 max-w-2xl text-sm font-medium text-content-inverse/90">
-                                Pantau ambang siklus laporan fisik, deviasi standar harga kabupaten, dan penerbitan
-                                berita acara hasil musyawarah ke papan publik.
-                            </p>
-                        </div>
-                    </div>
-
-                    <!-- Pintasan Hero memakai varian secondary putih agar tetap satu primary per layar (DESIGN.md §6C) -->
-                    <div class="flex flex-wrap items-center gap-3">
-                        <Button variant="secondary" href="/bpd/reports">
-                            <svg
-                                class="h-4 w-4 text-primary"
-                                fill="none"
-                                viewBox="0 0 24 24"
-                                stroke="currentColor"
-                                aria-hidden="true"
-                            >
-                                <path
-                                    stroke-linecap="round"
-                                    stroke-linejoin="round"
-                                    stroke-width="1.8"
-                                    d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z"
-                                />
-                            </svg>
-                            <span>Kotak warga ({{ stats.unreadReportsCount }} baru)</span>
-                        </Button>
-                        <Button variant="secondary" :href="`/d/${village.slug}`">
-                            <span>Papan publik</span>
-                        </Button>
-                    </div>
-                </div>
-            </section>
-
-            <!-- Alerts Status Siklus & Laporan Baru -->
-            <div v-if="stats.inReviewCount > 0 || stats.unreadReportsCount > 0" class="flex flex-col gap-3">
-                <Alert
-                    v-if="stats.inReviewCount > 0"
-                    color="warning"
-                    title="Ambang siklus tercapai — butuh sidang pleno BPD"
+                <StatCard
+                    :label="bpdReview.kpi.totalPublished"
+                    :value="formatNumber(projects.length)"
+                    :comparison="bpdReview.kpi.totalPublishedComparison"
                 >
-                    Terdapat {{ stats.inReviewCount }} proyek yang telah mencapai &ge; {{ threshold }} laporan selisih
-                    valid dari warga berbeda. Pilih proyek di tabel bawah untuk menerbitkan keputusan berita acara BPD.
-                </Alert>
-                <Alert v-if="stats.unreadReportsCount > 0" color="info" title="Laporan Cek Spek warga belum dibuka">
-                    Ada {{ stats.unreadReportsCount }} laporan fisik warga baru. Buka halaman Kotak warga untuk
-                    memeriksa bukti foto dan memberikan verifikasi valid atau tidak valid.
-                </Alert>
-            </div>
-
-            <!-- 4 KpiCard sebagai Filter Sekali-Klik (DESIGN.md §6 KpiCard: Card rounded-2xl + ikon SVG status + angka text-3xl font-bold tabular-nums + badge status + aria-pressed) -->
-            <section aria-labelledby="heading-kpi-bpd">
-                <h2 id="heading-kpi-bpd" class="sr-only">Metrik pengawasan BPD</h2>
-                <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                    <!-- KPI 1: Proyek Terbit -->
-                    <button
-                        type="button"
-                        :aria-pressed="projectFilter === 'all'"
-                        :class="[
-                            'flex flex-col justify-between rounded-2xl border p-6 text-left transition-colors',
-                            projectFilter === 'all'
-                                ? 'border-primary bg-surface shadow-xs'
-                                : 'border-stroke bg-surface hover:border-stroke hover:bg-surface-muted/40',
-                        ]"
-                        @click="projectFilter = 'all'"
-                    >
-                        <div class="flex items-center justify-between gap-2">
-                            <div
-                                class="flex h-10 w-10 items-center justify-center rounded-xl bg-primary-subtle text-primary"
-                                aria-hidden="true"
-                            >
-                                <svg
-                                    class="h-5 w-5"
-                                    fill="none"
-                                    viewBox="0 0 24 24"
-                                    stroke="currentColor"
-                                    stroke-width="1.8"
-                                >
-                                    <path
-                                        stroke-linecap="round"
-                                        stroke-linejoin="round"
-                                        d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"
-                                    />
-                                </svg>
-                            </div>
-                            <Badge color="neutral">Terpublikasi</Badge>
-                        </div>
-                        <div class="mt-4">
-                            <p class="text-3xl font-bold text-content tabular-nums">{{ stats.totalProjects }}</p>
-                            <p class="mt-1 text-sm font-semibold text-content-secondary">Proyek fisik terbit</p>
-                        </div>
-                    </button>
-
-                    <!-- KPI 2: Butuh Sidang Pleno (In Review) -->
-                    <button
-                        type="button"
-                        :aria-pressed="projectFilter === 'in_review'"
-                        :class="[
-                            'flex flex-col justify-between rounded-2xl border p-6 text-left transition-colors',
-                            projectFilter === 'in_review'
-                                ? 'border-warning-solid bg-surface shadow-xs'
-                                : 'border-stroke bg-surface hover:border-stroke hover:bg-surface-muted/40',
-                        ]"
-                        @click="toggleKpiFilter('in_review')"
-                    >
-                        <div class="flex items-center justify-between gap-2">
-                            <div
-                                class="flex h-10 w-10 items-center justify-center rounded-xl bg-warning-subtle text-warning"
-                                aria-hidden="true"
-                            >
-                                <svg
-                                    class="h-5 w-5"
-                                    fill="none"
-                                    viewBox="0 0 24 24"
-                                    stroke="currentColor"
-                                    stroke-width="1.8"
-                                >
-                                    <path
-                                        stroke-linecap="round"
-                                        stroke-linejoin="round"
-                                        d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"
-                                    />
-                                </svg>
-                            </div>
-                            <Badge :color="stats.inReviewCount > 0 ? 'warning' : 'neutral'">
-                                {{ stats.inReviewCount > 0 ? 'Butuh pleno' : 'Terkendali' }}
-                            </Badge>
-                        </div>
-                        <div class="mt-4">
-                            <p
-                                :class="[
-                                    'text-3xl font-bold tabular-nums',
-                                    stats.inReviewCount > 0 ? 'text-warning' : 'text-content',
-                                ]"
-                            >
-                                {{ stats.inReviewCount }}
-                            </p>
-                            <p class="mt-1 text-sm font-semibold text-content-secondary">Dalam tinjauan BPD</p>
-                        </div>
-                    </button>
-
-                    <!-- KPI 3: Deviasi Standar Harga (Di Atas SSH) -->
-                    <button
-                        type="button"
-                        :aria-pressed="projectFilter === 'above_standard'"
-                        :class="[
-                            'flex flex-col justify-between rounded-2xl border p-6 text-left transition-colors',
-                            projectFilter === 'above_standard'
-                                ? 'border-negative-solid bg-surface shadow-xs'
-                                : 'border-stroke bg-surface hover:border-stroke hover:bg-surface-muted/40',
-                        ]"
-                        @click="toggleKpiFilter('above_standard')"
-                    >
-                        <div class="flex items-center justify-between gap-2">
-                            <div
-                                class="flex h-10 w-10 items-center justify-center rounded-xl bg-negative-subtle text-negative"
-                                aria-hidden="true"
-                            >
-                                <svg
-                                    class="h-5 w-5"
-                                    fill="none"
-                                    viewBox="0 0 24 24"
-                                    stroke="currentColor"
-                                    stroke-width="1.8"
-                                >
-                                    <path
-                                        stroke-linecap="round"
-                                        stroke-linejoin="round"
-                                        d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6"
-                                    />
-                                </svg>
-                            </div>
-                            <Badge :color="stats.aboveStandardProjectsCount > 0 ? 'negative' : 'positive'">
-                                {{ stats.aboveStandardProjectsCount > 0 ? 'Di atas SSH' : 'Sesuai SSH' }}
-                            </Badge>
-                        </div>
-                        <div class="mt-4">
-                            <p
-                                :class="[
-                                    'text-3xl font-bold tabular-nums',
-                                    stats.aboveStandardProjectsCount > 0 ? 'text-negative' : 'text-content',
-                                ]"
-                            >
-                                {{ stats.aboveStandardProjectsCount }}
-                            </p>
-                            <p class="mt-1 text-sm font-semibold text-content-secondary">Proyek di atas SSH</p>
-                        </div>
-                    </button>
-
-                    <!-- KPI 4: Tinjauan Selesai (Berita Acara Terbit) -->
-                    <button
-                        type="button"
-                        :aria-pressed="projectFilter === 'reviewed'"
-                        :class="[
-                            'flex flex-col justify-between rounded-2xl border p-6 text-left transition-colors',
-                            projectFilter === 'reviewed'
-                                ? 'border-info-solid bg-surface shadow-xs'
-                                : 'border-stroke bg-surface hover:border-stroke hover:bg-surface-muted/40',
-                        ]"
-                        @click="toggleKpiFilter('reviewed')"
-                    >
-                        <div class="flex items-center justify-between gap-2">
-                            <div
-                                class="flex h-10 w-10 items-center justify-center rounded-xl bg-info-subtle text-info"
-                                aria-hidden="true"
-                            >
-                                <svg
-                                    class="h-5 w-5"
-                                    fill="none"
-                                    viewBox="0 0 24 24"
-                                    stroke="currentColor"
-                                    stroke-width="1.8"
-                                >
-                                    <path
-                                        stroke-linecap="round"
-                                        stroke-linejoin="round"
-                                        d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"
-                                    />
-                                </svg>
-                            </div>
-                            <Badge color="info">Berita acara</Badge>
-                        </div>
-                        <div class="mt-4">
-                            <p class="text-3xl font-bold text-info tabular-nums">{{ stats.reviewedCount }}</p>
-                            <p class="mt-1 text-sm font-semibold text-content-secondary">Tinjauan selesai</p>
-                        </div>
-                    </button>
-                </div>
-            </section>
-
-            <!-- Konten Utama: Tabel Matriks Proyek (Kiri) & Panel Sidang / Detail Proyek (Kanan) -->
-            <div id="daftar-proyek-bpd" class="grid items-start gap-6 lg:grid-cols-12">
-                <!-- Kolom Kiri: Daftar & Matriks Proyek Fisik Desa -->
-                <section class="flex flex-col gap-6 lg:col-span-7" aria-labelledby="heading-daftar-proyek">
-                    <div class="rounded-2xl border border-stroke bg-surface p-6 shadow-xs">
-                        <div class="flex flex-wrap items-center justify-between gap-3">
-                            <div>
-                                <h2 id="heading-daftar-proyek" class="text-xl font-semibold text-content">
-                                    Matriks pengawasan proyek desa
-                                </h2>
-                                <p class="mt-0.5 text-sm text-content-secondary">
-                                    Pilih baris proyek untuk memeriksa rincian deviasi SSH, revisi CCO, dan keputusan
-                                    siklus.
-                                </p>
-                            </div>
-                            <Badge color="neutral">{{ filteredProjects.length }} / {{ projects.length }} proyek</Badge>
-                        </div>
-
-                        <!-- Pencarian & Filter Chip (DESIGN.md §6 Input & §6A Filter Chip) -->
-                        <div v-if="projects.length > 0" class="mt-4 space-y-3 border-t border-stroke pt-4">
-                            <div>
-                                <label for="bpd-project-search" class="block text-sm font-medium text-content">
-                                    Cari proyek fisik
-                                </label>
-                                <input
-                                    id="bpd-project-search"
-                                    v-model="projectSearch"
-                                    type="search"
-                                    placeholder="Ketik nama proyek desa..."
-                                    class="mt-1 h-11 w-full rounded-lg border border-stroke-strong bg-surface px-3 text-base text-content focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
-                                />
-                            </div>
-
-                            <div class="flex flex-wrap gap-2" role="group" aria-label="Filter status proyek">
-                                <button
-                                    v-for="tab in projectFilterTabs"
-                                    :key="tab.key"
-                                    type="button"
-                                    :aria-pressed="projectFilter === tab.key"
-                                    :class="[
-                                        'inline-flex min-h-11 items-center gap-2 rounded-full border px-3.5 py-1.5 text-sm font-semibold transition-colors',
-                                        projectFilter === tab.key
-                                            ? 'border-primary bg-primary-subtle text-primary'
-                                            : 'border-stroke bg-surface-muted text-content-secondary hover:border-stroke-strong hover:text-content',
-                                    ]"
-                                    @click="projectFilter = tab.key"
-                                >
-                                    <span>{{ tab.label }}</span>
-                                    <span class="tabular-nums">({{ tab.count }})</span>
-                                </button>
-                            </div>
-                        </div>
-
-                        <div v-if="projects.length === 0" class="mt-4">
-                            <EmptyState
-                                title="Belum ada proyek terbit di desa ini"
-                                description="Proyek yang diterbitkan oleh Pemerintah Desa akan langsung tercatat di matriks pengawasan BPD."
-                                illustration="plang-empty"
-                            />
-                        </div>
-
-                        <div
-                            v-else-if="filteredProjects.length === 0"
-                            class="mt-4 rounded-xl border border-stroke bg-surface-muted p-6 text-center text-sm text-content-secondary"
+                    <template #icon>
+                        <svg
+                            class="h-6 w-6"
+                            fill="none"
+                            viewBox="0 0 24 24"
+                            stroke="currentColor"
+                            stroke-width="1.75"
+                            aria-hidden="true"
                         >
-                            Tidak ada proyek yang sesuai dengan kata kunci atau filter terpilih.
-                        </div>
-
-                        <template v-else>
-                            <!-- Tabel Matriks Desktop (DESIGN.md §6A: rounded-2xl border-stroke shadow-xs, th bg-surface-subtle/80 uppercase tracking-wider text-xs) -->
-                            <div
-                                class="mt-4 hidden overflow-hidden rounded-2xl border border-stroke bg-surface shadow-xs md:block"
-                            >
-                                <table class="w-full text-sm">
-                                    <caption class="sr-only">
-                                        Matriks pengawasan proyek fisik desa
-                                    </caption>
-                                    <thead class="sticky top-0">
-                                        <tr class="border-b border-stroke bg-surface-subtle/80">
-                                            <th
-                                                scope="col"
-                                                class="px-4 py-3.5 text-left text-xs font-semibold tracking-wider text-content-secondary uppercase"
-                                            >
-                                                Proyek fisik
-                                            </th>
-                                            <th
-                                                scope="col"
-                                                class="px-4 py-3.5 text-right text-xs font-semibold tracking-wider text-content-secondary uppercase"
-                                            >
-                                                Item &gt; SSH
-                                            </th>
-                                            <th
-                                                scope="col"
-                                                class="px-4 py-3.5 text-right text-xs font-semibold tracking-wider text-content-secondary uppercase"
-                                            >
-                                                Selisih
-                                            </th>
-                                            <th
-                                                scope="col"
-                                                class="px-4 py-3.5 text-right text-xs font-semibold tracking-wider text-content-secondary uppercase"
-                                            >
-                                                Sesuai
-                                            </th>
-                                            <th
-                                                scope="col"
-                                                class="px-4 py-3.5 text-left text-xs font-semibold tracking-wider text-content-secondary uppercase"
-                                            >
-                                                Status siklus
-                                            </th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        <tr
-                                            v-for="p in filteredProjects"
-                                            :key="p.id"
-                                            tabindex="0"
-                                            :class="[
-                                                'cursor-pointer border-b border-stroke transition-colors last:border-b-0',
-                                                selectedProject?.id === p.id
-                                                    ? 'border-l-4 border-l-primary bg-primary-subtle/40'
-                                                    : p.above_standard_count > 0 || p.public_status === 'in_review'
-                                                      ? 'bg-warning-subtle/25 hover:bg-surface-muted/60'
-                                                      : 'hover:bg-surface-muted/60',
-                                            ]"
-                                            @click="selectProject(p.id)"
-                                            @keydown.enter.prevent="selectProject(p.id)"
-                                            @keydown.space.prevent="selectProject(p.id)"
-                                        >
-                                            <th
-                                                scope="row"
-                                                class="px-4 py-3.5 text-left align-middle font-semibold text-content"
-                                            >
-                                                <div class="flex flex-wrap items-center gap-2">
-                                                    <span
-                                                        :class="
-                                                            selectedProject?.id === p.id
-                                                                ? 'text-primary'
-                                                                : 'text-content'
-                                                        "
-                                                    >
-                                                        {{ p.name }}
-                                                    </span>
-                                                    <Badge v-if="p.unread_count > 0" color="info">
-                                                        {{ p.unread_count }} baru
-                                                    </Badge>
-                                                </div>
-                                                <div class="mt-1.5 flex items-center gap-2">
-                                                    <div
-                                                        class="h-1.5 w-20 overflow-hidden rounded-full bg-surface-muted"
-                                                    >
-                                                        <div
-                                                            :class="[
-                                                                'h-full rounded-full',
-                                                                p.valid_mismatch_count >= threshold
-                                                                    ? 'bg-warning-solid'
-                                                                    : p.valid_mismatch_count > 0
-                                                                      ? 'bg-negative-solid'
-                                                                      : 'bg-stroke',
-                                                            ]"
-                                                            :style="{
-                                                                width: `${Math.min(100, Math.round((p.valid_mismatch_count / Math.max(1, threshold)) * 100))}%`,
-                                                            }"
-                                                        />
-                                                    </div>
-                                                    <span
-                                                        class="text-xs font-normal text-content-tertiary tabular-nums"
-                                                    >
-                                                        Ambang {{ p.valid_mismatch_count }}/{{ threshold }}
-                                                    </span>
-                                                </div>
-                                            </th>
-                                            <td class="px-4 py-3.5 text-right align-middle tabular-nums">
-                                                <Badge v-if="p.above_standard_count > 0" color="negative">
-                                                    {{ p.above_standard_count }} item
-                                                </Badge>
-                                                <span v-else class="text-sm text-content-secondary">0</span>
-                                            </td>
-                                            <td class="px-4 py-3.5 text-right align-middle tabular-nums">
-                                                <span
-                                                    :class="
-                                                        p.valid_mismatch_count > 0
-                                                            ? 'font-semibold text-negative'
-                                                            : 'text-content-secondary'
-                                                    "
-                                                >
-                                                    {{ p.valid_mismatch_count }}/{{ threshold }}
-                                                </span>
-                                            </td>
-                                            <td class="px-4 py-3.5 text-right align-middle tabular-nums">
-                                                <span
-                                                    :class="
-                                                        p.match_count > 0
-                                                            ? 'font-semibold text-positive'
-                                                            : 'text-content-secondary'
-                                                    "
-                                                >
-                                                    {{ p.match_count }}
-                                                </span>
-                                            </td>
-                                            <td class="px-4 py-3.5 align-middle">
-                                                <Badge v-if="p.public_status === 'in_review'" color="warning">
-                                                    Dalam tinjauan BPD
-                                                </Badge>
-                                                <Badge v-else-if="p.public_status === 'reviewed'" color="info">
-                                                    Ditinjau BPD
-                                                </Badge>
-                                                <span v-else class="text-sm text-content-secondary"
-                                                    >Aktif dipantau</span
-                                                >
-                                            </td>
-                                        </tr>
-                                    </tbody>
-                                </table>
-                            </div>
-
-                            <!-- Daftar Kartu Mobile (< 768px) gaya ProjectItem + 3 MetricPill (DESIGN.md §6 & §6A) -->
-                            <div class="mt-4 flex flex-col gap-3 md:hidden">
-                                <button
-                                    v-for="p in filteredProjects"
-                                    :key="p.id"
-                                    type="button"
-                                    :class="[
-                                        'flex w-full flex-col gap-3 rounded-xl border border-l-4 p-4 text-left transition-colors',
-                                        selectedProject?.id === p.id
-                                            ? 'border-primary border-l-primary bg-primary-subtle/40'
-                                            : p.public_status === 'in_review'
-                                              ? 'border-stroke border-l-warning-solid bg-surface hover:bg-surface-muted/60'
-                                              : p.public_status === 'reviewed'
-                                                ? 'border-stroke border-l-positive-solid bg-surface hover:bg-surface-muted/60'
-                                                : 'border-stroke border-l-primary bg-surface hover:bg-surface-muted/60',
-                                    ]"
-                                    @click="selectProject(p.id)"
-                                >
-                                    <div class="flex items-start justify-between gap-2">
-                                        <span class="text-base font-semibold text-content">{{ p.name }}</span>
-                                        <Badge v-if="p.public_status === 'in_review'" color="warning">
-                                            Dalam tinjauan
-                                        </Badge>
-                                        <Badge v-else-if="p.public_status === 'reviewed'" color="info">
-                                            Ditinjau BPD
-                                        </Badge>
-                                    </div>
-
-                                    <!-- 3 MetricPill: Selisih, Kesesuaian Spek, Kesesuaian SSH (DESIGN.md §6 MetricPill) -->
-                                    <div class="flex flex-wrap items-center gap-2">
-                                        <span
-                                            :class="[
-                                                'rounded-full border px-2.5 py-0.5 text-sm font-medium tabular-nums',
-                                                p.valid_mismatch_count > 0
-                                                    ? 'border-negative-border bg-negative-subtle text-negative'
-                                                    : 'border-stroke bg-surface-muted text-content-secondary',
-                                            ]"
-                                        >
-                                            Selisih {{ p.valid_mismatch_count }}/{{ threshold }}
-                                        </span>
-                                        <span
-                                            :class="[
-                                                'rounded-full border px-2.5 py-0.5 text-sm font-medium tabular-nums',
-                                                p.match_count > 0
-                                                    ? 'border-positive-border bg-positive-subtle text-positive'
-                                                    : 'border-stroke bg-surface-muted text-content-secondary',
-                                            ]"
-                                        >
-                                            Sesuai {{ p.match_count }}
-                                        </span>
-                                        <span
-                                            :class="[
-                                                'rounded-full border px-2.5 py-0.5 text-sm font-medium tabular-nums',
-                                                p.above_standard_count > 0
-                                                    ? 'border-negative-border bg-negative-subtle text-negative'
-                                                    : 'border-stroke bg-surface-muted text-content-secondary',
-                                            ]"
-                                        >
-                                            {{
-                                                p.above_standard_count > 0
-                                                    ? `${p.above_standard_count} di atas SSH`
-                                                    : 'Sesuai SSH'
-                                            }}
-                                        </span>
-                                    </div>
-                                </button>
-                            </div>
-                        </template>
-                    </div>
-
-                    <!-- Ringkasan Mekanisme Siklus (SummaryList ringkas anti-artikel, DESIGN.md §1 & §6) -->
-                    <div class="rounded-2xl border border-stroke bg-surface p-6">
-                        <h3 class="text-base font-semibold text-content">Ketentuan siklus tinjauan BPD</h3>
-                        <dl class="mt-3 divide-y divide-stroke text-sm">
-                            <div class="flex flex-col gap-1 py-2.5 sm:flex-row sm:justify-between">
-                                <dt class="font-medium text-content-secondary">Di bawah ambang</dt>
-                                <dd class="font-medium text-content sm:text-right">
-                                    &lt; {{ threshold }} selisih valid &mdash; tanpa lencana di halaman publik
-                                </dd>
-                            </div>
-                            <div class="flex flex-col gap-1 py-2.5 sm:flex-row sm:justify-between">
-                                <dt class="font-medium text-content-secondary">Sidang pleno aktif</dt>
-                                <dd class="font-medium text-warning sm:text-right">
-                                    &ge; {{ threshold }} selisih valid (akun &amp; perangkat berbeda) &mdash; revisi RAB
-                                    dibekukan
-                                </dd>
-                            </div>
-                            <div class="flex flex-col gap-1 pt-2.5 sm:flex-row sm:justify-between">
-                                <dt class="font-medium text-content-secondary">Berita acara terbit</dt>
-                                <dd class="font-medium text-info sm:text-right">
-                                    Tampil permanen di papan publik &mdash; siklus baru mulai dari 0
-                                </dd>
-                            </div>
-                        </dl>
-                    </div>
-                </section>
-
-                <!-- Kolom Kanan: Kartu Ambang Merino & Panel Detail / Keputusan BPD -->
-                <section v-if="selectedProject" class="flex flex-col gap-6 lg:col-span-5">
-                    <!-- Kartu Ambang Tinjauan Merino (DESIGN.md §6C: bg-surface-subtle Merino, rounded-2xl) -->
-                    <div class="rounded-2xl border border-stroke bg-surface-subtle p-6">
-                        <div class="flex flex-wrap items-center justify-between gap-2">
-                            <span class="text-sm font-semibold text-content">Ambang tinjauan siklus berjalan</span>
-                            <Badge v-if="selectedProject.public_status === 'in_review'" color="warning">
-                                Sidang pleno diperlukan
-                            </Badge>
-                            <Badge v-else-if="selectedProject.public_status === 'reviewed'" color="info">
-                                Berita acara terbit
-                            </Badge>
-                            <span v-else class="text-sm font-semibold text-primary tabular-nums">
-                                {{ selectedValidMismatchCount }} / {{ threshold }} selisih valid
-                            </span>
-                        </div>
-
-                        <div class="mt-3 flex items-baseline justify-between gap-3">
-                            <p class="text-3xl font-bold text-content tabular-nums">
-                                {{ selectedValidMismatchCount }}
-                                <span class="text-lg font-semibold text-content-secondary">/ {{ threshold }}</span>
-                            </p>
-                            <p class="text-sm text-content-secondary tabular-nums">
-                                {{ selectedProject.reports.length }} total laporan warga
-                                <template v-if="selectedUnreadCount > 0">
-                                    &middot;
-                                    <strong class="font-semibold text-primary">{{ selectedUnreadCount }} baru</strong>
-                                </template>
-                            </p>
-                        </div>
-
-                        <!-- Pill Progres Ambang -->
-                        <div class="mt-3 grid grid-cols-3 gap-2">
-                            <div
-                                v-for="step in thresholdSteps"
-                                :key="step"
-                                :class="[
-                                    'h-2.5 rounded-full transition-colors',
-                                    selectedValidMismatchCount >= step
-                                        ? selectedValidMismatchCount >= threshold
-                                            ? 'bg-warning-solid'
-                                            : 'bg-primary'
-                                        : 'bg-surface',
-                                ]"
-                            />
-                        </div>
-
-                        <div class="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-stroke pt-4">
-                            <span class="text-sm text-content-secondary">
-                                Verifikasi bukti foto &amp; balas warga di halaman tersendiri.
-                            </span>
-                            <Button
-                                :variant="!hasOutcomePrimaryButton && !isDialogOpen ? 'primary' : 'secondary'"
-                                size="sm"
-                                :href="`/bpd/reports?project=${selectedProject.id}`"
-                            >
-                                <span>Buka kotak warga proyek</span>
-                            </Button>
-                        </div>
-                    </div>
-
-                    <!-- Panel Detail Proyek & Sidang Pleno BPD (DESIGN.md §6C) -->
-                    <div class="rounded-2xl border border-stroke bg-surface p-6 shadow-xs">
-                        <div class="divide-y divide-stroke">
-                            <!-- Header Proyek Terpilih -->
-                            <div class="space-y-3 pb-5">
-                                <div class="flex flex-wrap items-center gap-2">
-                                    <Badge v-if="selectedProject.public_status === 'in_review'" color="warning">
-                                        {{
-                                            selectedProject.in_review_since
-                                                ? publicStatus.in_review(formatDate(selectedProject.in_review_since))
-                                                : 'Dalam tinjauan BPD'
-                                        }}
-                                    </Badge>
-                                    <Badge v-else-if="selectedProject.public_status === 'reviewed'" color="info">
-                                        Ditinjau BPD
-                                    </Badge>
-                                </div>
-
-                                <h2 class="text-xl font-semibold text-content">{{ selectedProject.name }}</h2>
-
-                                <div class="flex flex-wrap items-center gap-2 pt-1">
-                                    <Button variant="secondary" size="sm" :href="selectedProject.public_url">
-                                        <span>Lihat halaman publik</span>
-                                    </Button>
-                                    <Button variant="secondary" size="sm" :href="selectedProject.document_url">
-                                        <span>Dokumen RAB asli</span>
-                                    </Button>
-                                </div>
-                            </div>
-
-                            <!-- Perbandingan Revisi Pasca-Terbit / CCO: Nilai lama -> Nilai baru (DESIGN.md §6C & §6B) -->
-                            <div
-                                v-if="selectedProject.changes && selectedProject.changes.length > 0"
-                                class="space-y-3 py-5"
-                            >
-                                <div class="flex items-center justify-between gap-2">
-                                    <h3 class="text-base font-semibold text-content">
-                                        Revisi pasca-terbit / CCO ({{ selectedProject.changes.length }})
-                                    </h3>
-                                    <Button type="button" variant="ghost" size="sm" @click="openCcoDialog">
-                                        <span>Rincian tabel</span>
-                                    </Button>
-                                </div>
-
-                                <div class="space-y-2">
-                                    <div
-                                        v-for="change in selectedProject.changes.slice(0, 3)"
-                                        :key="change.id"
-                                        class="rounded-xl border border-stroke bg-surface-muted/50 p-3 text-sm"
-                                    >
-                                        <div class="flex flex-wrap items-baseline justify-between gap-2">
-                                            <span class="font-semibold text-content">
-                                                {{ change.item_label }} ({{ change.field }})
-                                            </span>
-                                            <span class="text-xs text-content-tertiary">
-                                                {{ formatDate(change.changed_at) }}
-                                            </span>
-                                        </div>
-                                        <p class="mt-1 font-medium text-content tabular-nums">
-                                            <span class="text-content-secondary">{{ change.old_value }}</span>
-                                            <span class="mx-1.5 text-primary" aria-hidden="true">&rarr;</span>
-                                            <span class="font-semibold text-content">{{ change.new_value }}</span>
-                                        </p>
-                                        <p v-if="change.reason" class="mt-1 text-sm text-content-secondary">
-                                            Alasan: &ldquo;{{ change.reason }}&rdquo;
-                                        </p>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <!-- Item RAB di Atas Standar Harga / SSH (DESIGN.md §2 & §9: sebut sumber angka di dekat angka) -->
-                            <div
-                                v-if="
-                                    selectedProject.above_standard_items &&
-                                    selectedProject.above_standard_items.length > 0
-                                "
-                                class="space-y-3 py-5"
-                            >
-                                <div class="flex flex-wrap items-center justify-between gap-2">
-                                    <div>
-                                        <h3 class="text-base font-semibold text-content">
-                                            Item RAB di atas SSH ({{ selectedProject.above_standard_items.length }})
-                                        </h3>
-                                        <p class="text-xs text-content-tertiary">
-                                            Standar harga
-                                            {{ village.regency ? `Kab. ${village.regency}` : 'kabupaten' }}
-                                            {{ currentBudgetYear }}
-                                        </p>
-                                    </div>
-                                    <Badge color="negative">Perlu perhatian</Badge>
-                                </div>
-
-                                <div class="max-h-60 space-y-2 overflow-y-auto pr-1">
-                                    <div
-                                        v-for="item in selectedProject.above_standard_items"
-                                        :key="item.id"
-                                        class="rounded-xl border border-stroke bg-warning-subtle/25 p-3 text-sm"
-                                    >
-                                        <div class="flex flex-wrap items-center justify-between gap-2">
-                                            <span class="font-semibold text-content">{{ item.name }}</span>
-                                            <Badge color="negative">
-                                                <template v-if="item.unit_price_rp !== null">
-                                                    {{ formatRupiah(item.unit_price_rp) }}
-                                                </template>
-                                                <template v-if="item.over_pct !== null">
-                                                    &middot; +{{ item.over_pct }}%
-                                                </template>
-                                            </Badge>
-                                        </div>
-                                        <p v-if="item.explanation" class="mt-1.5 text-sm text-content-secondary">
-                                            Keterangan desa: &ldquo;{{ item.explanation }}&rdquo;
-                                        </p>
-                                        <p v-else class="mt-1.5 text-sm text-content-tertiary">
-                                            {{ priceLabel.above_standard(item.over_pct ?? 0) }} &mdash; belum ada
-                                            keterangan tertulis Pemerintah Desa.
-                                        </p>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <!-- Form Keputusan Sidang Pleno BPD memakai RadioCard + Kolom Berita Acara + Satu Tombol Primary (DESIGN.md §6 & §6C) -->
-                            <form
-                                v-if="selectedProject.public_status === 'in_review'"
-                                class="space-y-4 pt-5"
-                                @submit.prevent="submitOutcome"
-                            >
-                                <div>
-                                    <div class="flex flex-wrap items-center justify-between gap-2">
-                                        <h3 class="text-base font-semibold text-content">
-                                            Keputusan sidang pleno &amp; berita acara BPD
-                                        </h3>
-                                        <Badge color="warning">Wajib diisi</Badge>
-                                    </div>
-                                    <p class="mt-1 text-sm text-content-secondary">
-                                        Pilih ketetapan hasil pengecekan fisik. Berita acara tampil resmi di papan
-                                        publik.
-                                    </p>
-                                </div>
-
-                                <!-- RadioCard (DESIGN.md §6 & §6C: rounded-xl border, terpilih border-primary bg-primary-subtle) -->
-                                <div
-                                    class="grid grid-cols-1 gap-3"
-                                    role="radiogroup"
-                                    aria-label="Pilihan ketetapan hasil tinjauan BPD"
-                                >
-                                    <button
-                                        type="button"
-                                        role="radio"
-                                        :aria-checked="outcomeForm.result === 'followed_up'"
-                                        :class="[
-                                            'flex min-h-11 items-start gap-3 rounded-xl border p-4 text-left transition-colors',
-                                            outcomeForm.result === 'followed_up'
-                                                ? 'border-primary bg-primary-subtle'
-                                                : 'border-stroke bg-surface hover:border-stroke hover:bg-surface-muted/50',
-                                        ]"
-                                        @click="outcomeForm.result = 'followed_up'"
-                                    >
-                                        <span
-                                            :class="[
-                                                'mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2',
-                                                outcomeForm.result === 'followed_up'
-                                                    ? 'border-primary bg-primary'
-                                                    : 'border-stroke-strong bg-surface',
-                                            ]"
-                                            aria-hidden="true"
-                                        >
-                                            <span
-                                                v-if="outcomeForm.result === 'followed_up'"
-                                                class="h-2 w-2 rounded-full bg-content-inverse"
-                                            />
-                                        </span>
-                                        <div>
-                                            <span class="block text-sm font-semibold text-content">
-                                                {{ reviewOutcome.followed_up }}
-                                            </span>
-                                            <span class="mt-0.5 block text-sm text-content-secondary">
-                                                Tindak lanjut perbaikan disepakati bersama Pemerintah Desa
-                                            </span>
-                                        </div>
-                                    </button>
-
-                                    <button
-                                        type="button"
-                                        role="radio"
-                                        :aria-checked="outcomeForm.result === 'no_mismatch'"
-                                        :class="[
-                                            'flex min-h-11 items-start gap-3 rounded-xl border p-4 text-left transition-colors',
-                                            outcomeForm.result === 'no_mismatch'
-                                                ? 'border-primary bg-primary-subtle'
-                                                : 'border-stroke bg-surface hover:border-stroke hover:bg-surface-muted/50',
-                                        ]"
-                                        @click="outcomeForm.result = 'no_mismatch'"
-                                    >
-                                        <span
-                                            :class="[
-                                                'mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2',
-                                                outcomeForm.result === 'no_mismatch'
-                                                    ? 'border-primary bg-primary'
-                                                    : 'border-stroke-strong bg-surface',
-                                            ]"
-                                            aria-hidden="true"
-                                        >
-                                            <span
-                                                v-if="outcomeForm.result === 'no_mismatch'"
-                                                class="h-2 w-2 rounded-full bg-content-inverse"
-                                            />
-                                        </span>
-                                        <div>
-                                            <span class="block text-sm font-semibold text-content">
-                                                {{ reviewOutcome.no_mismatch }}
-                                            </span>
-                                            <span class="mt-0.5 block text-sm text-content-secondary">
-                                                Ukuran fisik lapangan dinyatakan sesuai spesifikasi RAB
-                                            </span>
-                                        </div>
-                                    </button>
-                                </div>
-
-                                <!-- Kolom Berita Acara (DESIGN.md §6 Textarea) -->
-                                <div>
-                                    <label for="bpd-outcome-note" class="block text-sm font-medium text-content">
-                                        Ringkasan berita acara hasil tinjauan (minimal 30 huruf)
-                                    </label>
-                                    <textarea
-                                        id="bpd-outcome-note"
-                                        v-model="outcomeForm.note"
-                                        rows="3"
-                                        placeholder="Catat tanggal cek lapangan, pihak yang hadir, dan kesepakatan tindak lanjut..."
-                                        :aria-describedby="outcomeForm.errors.note ? 'bpd-outcome-error' : undefined"
-                                        :class="[
-                                            'mt-1 w-full rounded-lg border bg-surface p-3 text-base text-content focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary',
-                                            outcomeForm.errors.note ? 'border-negative-solid' : 'border-stroke-strong',
-                                        ]"
-                                    />
-                                    <p
-                                        v-if="outcomeForm.errors.note"
-                                        id="bpd-outcome-error"
-                                        class="mt-1 text-sm text-negative"
-                                    >
-                                        {{ outcomeForm.errors.note }}
-                                    </p>
-                                </div>
-
-                                <Button
-                                    type="submit"
-                                    :variant="isDialogOpen ? 'secondary' : 'primary'"
-                                    class="w-full"
-                                    :loading="outcomeForm.processing"
-                                >
-                                    <span>Terbitkan berita acara tinjauan</span>
-                                </Button>
-                            </form>
-                        </div>
-                    </div>
-
-                    <!-- Riwayat Berita Acara Siklus Selesai (DESIGN.md §2 info = Tinjauan selesai, Berita Acara terbit) -->
-                    <div
-                        v-if="selectedProject.closed_cycles.length > 0"
-                        class="rounded-2xl border border-stroke bg-surface p-6"
-                    >
-                        <div class="flex items-center justify-between gap-2">
-                            <h3 class="text-base font-semibold text-content">Arsip berita acara tinjauan</h3>
-                            <Badge color="info">{{ selectedProject.closed_cycles.length }} selesai</Badge>
-                        </div>
-
-                        <div class="mt-4 space-y-3">
-                            <div
-                                v-for="cycle in selectedProject.closed_cycles"
-                                :key="cycle.id"
-                                class="space-y-3 rounded-xl border border-stroke bg-surface-muted/40 p-4 text-sm"
-                            >
-                                <div class="flex flex-wrap items-center justify-between gap-2">
-                                    <Badge color="info">
-                                        {{ cycle.result ? reviewOutcome[cycle.result] : '-' }}
-                                    </Badge>
-                                    <span v-if="cycle.closed_at" class="text-xs text-content-tertiary tabular-nums">
-                                        {{ formatDateTime(cycle.closed_at) }}
-                                    </span>
-                                </div>
-                                <p class="text-sm text-content">{{ cycle.note }}</p>
-
-                                <div
-                                    v-if="cycle.notes.length > 0"
-                                    class="space-y-2 border-t border-stroke pt-3 text-sm"
-                                >
-                                    <p class="font-semibold text-content-secondary">Catatan tindak lanjut susulan:</p>
-                                    <div v-for="n in cycle.notes" :key="n.id" class="text-sm text-content">
-                                        <span v-if="n.created_at" class="text-xs text-content-tertiary tabular-nums">
-                                            {{ formatDateTime(n.created_at) }} &mdash;
-                                        </span>
-                                        {{ n.note }}
-                                    </div>
-                                </div>
-
-                                <div class="pt-1">
-                                    <Button
-                                        type="button"
-                                        variant="secondary"
-                                        size="sm"
-                                        @click="openFollowUpDialog(cycle.id)"
-                                    >
-                                        <span>Tambah catatan susulan</span>
-                                    </Button>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </section>
-            </div>
-        </div>
-
-        <!-- Dialog Native Catatan Susulan (DESIGN.md §6B: <dialog> native, rounded-2xl border-stroke bg-surface shadow-xl, max-w-lg, footer bg-surface-subtle/50) -->
-        <dialog
-            ref="followUpDialogRef"
-            class="m-auto w-full max-w-lg overflow-hidden rounded-2xl border border-stroke bg-surface p-0 text-content shadow-xl"
-            aria-labelledby="dialog-followup-title"
-            @close="isDialogOpen = false"
-            @click="handleDialogBackdropClick($event, closeFollowUpDialog)"
-        >
-            <form @submit.prevent="submitFollowUp">
-                <div class="flex items-center justify-between border-b border-stroke px-6 py-4">
-                    <div class="flex items-center gap-2.5">
-                        <h3 id="dialog-followup-title" class="text-base font-bold text-content">
-                            Tambah catatan susulan
-                        </h3>
-                        <Badge color="info">Tampil publik</Badge>
-                    </div>
-                    <button
-                        type="button"
-                        class="inline-flex h-11 w-11 items-center justify-center rounded-lg text-content-secondary transition-colors hover:bg-surface-muted hover:text-content"
-                        aria-label="Tutup"
-                        @click="closeFollowUpDialog"
-                    >
-                        <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                             <path
                                 stroke-linecap="round"
                                 stroke-linejoin="round"
-                                stroke-width="2"
-                                d="M6 18L18 6M6 6l12 12"
+                                d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"
                             />
                         </svg>
-                    </button>
-                </div>
+                    </template>
+                </StatCard>
 
-                <div class="max-h-[calc(85vh-130px)] space-y-4 overflow-y-auto p-6 text-sm">
-                    <div>
-                        <label for="dialog-followup-note" class="block text-sm font-medium text-content">
-                            Isi catatan tindak lanjut bertanggal
-                        </label>
-                        <textarea
-                            id="dialog-followup-note"
-                            v-model="followUpForm.note"
-                            rows="4"
-                            placeholder="Contoh: Pengecoran ulang bahu jalan sepanjang 15 meter telah selesai diperiksa..."
-                            :aria-describedby="followUpForm.errors.note ? 'dialog-followup-error' : undefined"
-                            :class="[
-                                'mt-1 w-full rounded-lg border bg-surface p-3 text-base text-content focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary',
-                                followUpForm.errors.note ? 'border-negative-solid' : 'border-stroke-strong',
-                            ]"
-                        />
-                        <p
-                            v-if="followUpForm.errors.note"
-                            id="dialog-followup-error"
-                            class="mt-1 text-sm text-negative"
+                <StatCard
+                    :label="bpdReview.kpi.inReview"
+                    :value="formatNumber(inReviewCount)"
+                    :comparison="bpdReview.kpi.inReviewComparison(threshold)"
+                    :delta="
+                        inReviewCount > 0
+                            ? { value: bpdReview.statusInReview, direction: 'up', tone: 'negative' }
+                            : null
+                    "
+                >
+                    <template #icon>
+                        <svg
+                            class="h-6 w-6"
+                            fill="none"
+                            viewBox="0 0 24 24"
+                            stroke="currentColor"
+                            stroke-width="1.75"
+                            aria-hidden="true"
                         >
-                            {{ followUpForm.errors.note }}
-                        </p>
-                    </div>
-                </div>
+                            <path
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                                d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"
+                            />
+                        </svg>
+                    </template>
+                </StatCard>
 
-                <div class="flex items-center justify-end gap-3 border-t border-stroke bg-surface-subtle/50 px-6 py-4">
-                    <Button type="button" variant="secondary" @click="closeFollowUpDialog">
-                        <span>Batal</span>
+                <StatCard
+                    :label="bpdReview.kpi.unreadReports"
+                    :value="formatNumber(totalUnreadReports)"
+                    :comparison="bpdReview.kpi.unreadReportsComparison"
+                >
+                    <template #icon>
+                        <svg
+                            class="h-6 w-6"
+                            fill="none"
+                            viewBox="0 0 24 24"
+                            stroke="currentColor"
+                            stroke-width="1.75"
+                            aria-hidden="true"
+                        >
+                            <path
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                                d="M7 8h10M7 12h6m-9 8l3.5-3H19a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v14z"
+                            />
+                        </svg>
+                    </template>
+                </StatCard>
+
+                <StatCard
+                    :label="bpdReview.kpi.aboveStandard"
+                    :value="formatNumber(totalAboveStandardItems)"
+                    :comparison="bpdReview.kpi.aboveStandardComparison"
+                >
+                    <template #icon>
+                        <svg
+                            class="h-6 w-6"
+                            fill="none"
+                            viewBox="0 0 24 24"
+                            stroke="currentColor"
+                            stroke-width="1.75"
+                            aria-hidden="true"
+                        >
+                            <path
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                                d="M12 8v4m0 4h.01M4 19h16L12 4 4 19z"
+                            />
+                        </svg>
+                    </template>
+                </StatCard>
+            </section>
+
+            <!-- Antrean Table proyek dalam tinjauan -->
+            <Card padding="app" class="flex flex-col gap-4">
+                <CardHeader :title="bpdReview.tableTitle" :subtitle="bpdReview.tableSubtitle">
+                    <template #controls>
+                        <div class="flex flex-wrap items-center gap-2" role="group" aria-label="Filter antrean proyek">
+                            <button
+                                v-for="opt in filterOptions"
+                                :key="opt.key"
+                                type="button"
+                                :aria-pressed="projectFilter === opt.key"
+                                :class="[
+                                    'h-8 rounded-md border px-2.5 text-sm font-medium transition-colors',
+                                    projectFilter === opt.key
+                                        ? 'border-primary bg-primary-subtle text-primary'
+                                        : 'border-stroke bg-surface text-content-secondary hover:bg-surface-muted hover:text-content',
+                                ]"
+                                @click="projectFilter = opt.key"
+                            >
+                                {{ opt.label }}
+                            </button>
+                        </div>
+                    </template>
+                </CardHeader>
+
+                <EmptyState
+                    v-if="projects.length === 0"
+                    :title="bpdReview.empty.title"
+                    :description="bpdReview.empty.description"
+                    illustration="plang-empty"
+                />
+
+                <EmptyState
+                    v-else-if="isFilteredEmpty"
+                    :title="bpdReview.emptyFiltered.title"
+                    :description="bpdReview.emptyFiltered.description"
+                    illustration="search-empty"
+                >
+                    <Button type="button" variant="secondary" @click="resetFilters">
+                        {{ bpdReview.emptyFiltered.action }}
                     </Button>
-                    <Button type="submit" variant="primary" :loading="followUpForm.processing">
-                        <span>Simpan catatan susulan</span>
-                    </Button>
+                </EmptyState>
+
+                <Table v-else :columns="tableColumns" :caption="bpdReview.tableCaption" stack-on-mobile>
+                    <tr
+                        v-for="project in filteredProjects"
+                        :key="project.id"
+                        :data-highlight="project.public_status === 'in_review' ? 'true' : undefined"
+                    >
+                        <td :data-label="bpdReview.columns.project" class="px-4 py-3">
+                            <p class="font-medium text-content">{{ project.name }}</p>
+                            <p v-if="project.in_review_since" class="text-sm text-content-secondary">
+                                Sejak {{ formatDate(project.in_review_since) }}
+                            </p>
+                        </td>
+                        <td :data-label="bpdReview.columns.status" class="px-4 py-3">
+                            <Badge :color="statusBadge(project).color">
+                                {{ statusBadge(project).label }}
+                            </Badge>
+                        </td>
+                        <td :data-label="bpdReview.columns.priceCheck" class="px-4 py-3">
+                            <PriceLabel
+                                :label="project.above_standard_count > 0 ? 'above_standard' : 'within_standard'"
+                                :percent-above="
+                                    project.above_standard_count > 0 ? `${project.above_standard_count} item` : null
+                                "
+                            />
+                        </td>
+                        <td
+                            :data-label="bpdReview.columns.reports"
+                            class="px-4 py-3 text-right font-medium text-content tabular-nums"
+                        >
+                            {{ formatNumber(project.valid_mismatch_count) }} / {{ formatNumber(threshold) }}
+                        </td>
+                        <td :data-label="bpdReview.columns.action" class="px-4 py-3 text-right">
+                            <Button type="button" variant="secondary" size="sm" @click="selectProject(project.id)">
+                                {{
+                                    selectedProject?.id === project.id
+                                        ? bpdReview.selectedBadge
+                                        : bpdReview.giveNoteAction
+                                }}
+                            </Button>
+                        </td>
+                    </tr>
+                </Table>
+            </Card>
+
+            <!-- Panel Temuan & Form Catatan Resmi BPD untuk proyek terpilih -->
+            <section
+                v-if="selectedProject"
+                aria-label="Detail temuan dan catatan BPD"
+                class="grid grid-cols-1 items-stretch gap-6 lg:grid-cols-2"
+            >
+                <!-- Kiri: Temuan harga & tautan dokumen -->
+                <Card padding="app" class="flex h-full flex-col gap-4">
+                    <CardHeader :title="selectedProject.name" :subtitle="bpdReview.detail.findingsSubtitle" />
+
+                    <Alert v-if="selectedStatusNotice" :color="selectedStatusNotice.color">
+                        {{ selectedStatusNotice.text }}
+                    </Alert>
+
+                    <div class="flex flex-wrap gap-2">
+                        <Button :href="selectedProject.public_url" variant="secondary" size="sm">
+                            {{ bpdReview.detail.openPublic }}
+                        </Button>
+                        <Button :href="`/bpd/reports?project=${selectedProject.id}`" variant="secondary" size="sm">
+                            {{ bpdReview.detail.openInbox }}
+                        </Button>
+                        <Button type="button" variant="secondary" size="sm" @click="showCcoDialog = true">
+                            {{ bpdReview.detail.openCco }}
+                        </Button>
+                    </div>
+
+                    <div class="border-t border-stroke pt-4">
+                        <h3 class="text-sm font-medium text-content-secondary">
+                            {{ bpdReview.detail.aboveStandardHeading }}
+                        </h3>
+
+                        <p
+                            v-if="!selectedProject.above_standard_items?.length"
+                            class="mt-2 text-sm text-content-secondary"
+                        >
+                            {{ bpdReview.detail.aboveStandardEmpty }}
+                        </p>
+
+                        <ul v-else class="mt-2 divide-y divide-stroke">
+                            <li
+                                v-for="item in selectedProject.above_standard_items"
+                                :key="item.id"
+                                class="flex flex-col gap-1 py-3 sm:flex-row sm:items-center sm:justify-between"
+                            >
+                                <div class="min-w-0">
+                                    <p class="truncate text-sm font-medium text-content">{{ item.name }}</p>
+                                    <p v-if="item.explanation" class="text-sm text-content-secondary">
+                                        {{ item.explanation }}
+                                    </p>
+                                </div>
+                                <div class="flex shrink-0 items-center gap-2">
+                                    <span
+                                        v-if="item.unit_price_rp !== null"
+                                        class="text-sm font-medium text-content tabular-nums"
+                                    >
+                                        {{ formatRupiah(item.unit_price_rp) }}
+                                    </span>
+                                    <PriceLabel
+                                        label="above_standard"
+                                        :percent-above="
+                                            item.over_pct !== null ? formatPercentAbove(item.over_pct) : null
+                                        "
+                                    />
+                                </div>
+                            </li>
+                        </ul>
+                    </div>
+
+                    <!-- Arsip siklus tinjauan sebelumnya -->
+                    <div v-if="selectedProject.closed_cycles.length > 0" class="mt-auto border-t border-stroke pt-4">
+                        <h3 class="text-sm font-medium text-content-secondary">
+                            {{ bpdReview.detail.historyHeading }}
+                        </h3>
+                        <ul class="mt-2 divide-y divide-stroke">
+                            <li v-for="cycle in selectedProject.closed_cycles" :key="cycle.id" class="space-y-2 py-3">
+                                <div class="flex flex-wrap items-center justify-between gap-2">
+                                    <Badge color="info">
+                                        {{ cycle.result ? reviewOutcome[cycle.result] : bpdReview.statusReviewed }}
+                                    </Badge>
+                                    <span v-if="cycle.closed_at" class="text-sm text-content-secondary">
+                                        {{ formatDateTime(cycle.closed_at) }}
+                                    </span>
+                                </div>
+                                <p v-if="cycle.note" class="text-sm text-content">{{ cycle.note }}</p>
+                                <ul v-if="cycle.notes.length > 0" class="space-y-1 border-l-2 border-stroke pl-3">
+                                    <li v-for="n in cycle.notes" :key="n.id" class="text-sm text-content-secondary">
+                                        {{ n.note }}
+                                    </li>
+                                </ul>
+                                <Button type="button" variant="ghost" size="sm" @click="openFollowUpDialog(cycle.id)">
+                                    {{ bpdReview.detail.addFollowUpAction }}
+                                </Button>
+                            </li>
+                        </ul>
+                    </div>
+                </Card>
+
+                <!-- Kanan: Formulir "Beri catatan" (satu-satunya tombol primary di layar) -->
+                <Card padding="app" class="flex h-full flex-col gap-4">
+                    <CardHeader :title="bpdReview.detail.decisionHeading" :subtitle="bpdReview.detail.decisionNotice" />
+
+                    <form class="flex flex-1 flex-col gap-4" @submit.prevent="submitOutcome">
+                        <fieldset class="space-y-2">
+                            <legend class="text-sm font-medium text-content">
+                                {{ bpdReview.detail.outcomeLabel }}
+                            </legend>
+                            <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                                <label
+                                    v-for="key in ['followed_up', 'no_mismatch'] as const"
+                                    :key="key"
+                                    :class="[
+                                        'flex min-h-11 cursor-pointer items-center gap-3 rounded-md border px-3 py-2 text-sm font-medium transition-colors',
+                                        outcomeForm.result === key
+                                            ? 'border-primary bg-primary-subtle text-primary'
+                                            : 'border-stroke-strong bg-surface text-content hover:bg-surface-muted',
+                                    ]"
+                                >
+                                    <input
+                                        v-model="outcomeForm.result"
+                                        type="radio"
+                                        name="result"
+                                        :value="key"
+                                        class="h-4 w-4 accent-primary"
+                                    />
+                                    <span>{{ reviewOutcome[key] }}</span>
+                                </label>
+                            </div>
+                            <p v-if="outcomeForm.errors.result" class="text-sm text-negative">
+                                {{ outcomeForm.errors.result }}
+                            </p>
+                        </fieldset>
+
+                        <div class="flex flex-col gap-1.5">
+                            <label for="bpd-outcome-note" class="text-sm font-medium text-content">
+                                {{ bpdReview.detail.noteLabel }}
+                            </label>
+                            <textarea
+                                id="bpd-outcome-note"
+                                v-model="outcomeForm.note"
+                                rows="4"
+                                :placeholder="bpdReview.detail.notePlaceholder"
+                                :aria-describedby="outcomeForm.errors.note ? 'bpd-outcome-note-error' : undefined"
+                                :class="[
+                                    'w-full rounded-md border bg-surface px-3 py-2.5 text-base text-content placeholder:text-content-tertiary',
+                                    outcomeForm.errors.note ? 'border-negative-solid' : 'border-stroke-strong',
+                                ]"
+                            />
+                            <p v-if="outcomeForm.errors.note" id="bpd-outcome-note-error" class="text-sm text-negative">
+                                {{ outcomeForm.errors.note }}
+                            </p>
+                        </div>
+
+                        <div class="mt-auto flex justify-end pt-2">
+                            <Button type="submit" variant="primary" :loading="outcomeForm.processing">
+                                {{
+                                    outcomeForm.processing
+                                        ? bpdReview.detail.submittingNote
+                                        : bpdReview.detail.submitNote
+                                }}
+                            </Button>
+                        </div>
+                    </form>
+                </Card>
+            </section>
+        </div>
+
+        <!-- Dialog catatan lanjutan BPD -->
+        <Dialog
+            :open="followUpCycleId !== null"
+            :title="bpdReview.detail.followUpDialogTitle"
+            @close="followUpCycleId = null"
+        >
+            <form id="follow-up-form" class="space-y-3" @submit.prevent="submitFollowUpNote">
+                <div class="flex flex-col gap-1.5">
+                    <label for="follow-up-note" class="text-sm font-medium text-content">
+                        {{ bpdReview.detail.followUpNoteLabel }}
+                    </label>
+                    <textarea
+                        id="follow-up-note"
+                        v-model="followUpForm.note"
+                        rows="4"
+                        :class="[
+                            'w-full rounded-md border bg-surface px-3 py-2 text-base text-content',
+                            followUpForm.errors.note ? 'border-negative-solid' : 'border-stroke-strong',
+                        ]"
+                    />
+                    <p v-if="followUpForm.errors.note" class="text-sm text-negative">
+                        {{ followUpForm.errors.note }}
+                    </p>
                 </div>
             </form>
-        </dialog>
-
-        <!-- Dialog Native Rincian Revisi CCO (DESIGN.md §6B: max-w-3xl tabel rincian, shadow-xl) -->
-        <dialog
-            ref="ccoDialogRef"
-            class="m-auto w-full max-w-3xl overflow-hidden rounded-2xl border border-stroke bg-surface p-0 text-content shadow-xl"
-            aria-labelledby="dialog-cco-title"
-            @close="isDialogOpen = false"
-            @click="handleDialogBackdropClick($event, closeCcoDialog)"
-        >
-            <div class="flex items-center justify-between border-b border-stroke px-6 py-4">
-                <div class="flex items-center gap-2.5">
-                    <h3 id="dialog-cco-title" class="text-base font-bold text-content">
-                        Rincian revisi pasca-terbit (CCO)
-                    </h3>
-                    <Badge color="info">{{ selectedProject?.changes?.length ?? 0 }} perubahan</Badge>
-                </div>
-                <button
-                    type="button"
-                    class="inline-flex h-11 w-11 items-center justify-center rounded-lg text-content-secondary transition-colors hover:bg-surface-muted hover:text-content"
-                    aria-label="Tutup"
-                    @click="closeCcoDialog"
-                >
-                    <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-                        <path
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                            stroke-width="2"
-                            d="M6 18L18 6M6 6l12 12"
-                        />
-                    </svg>
-                </button>
-            </div>
-
-            <div class="max-h-[calc(85vh-130px)] space-y-4 overflow-y-auto p-6 text-sm">
-                <div
-                    v-if="selectedProject?.changes && selectedProject.changes.length > 0"
-                    class="overflow-hidden rounded-2xl border border-stroke bg-surface shadow-xs"
-                >
-                    <table class="w-full text-sm">
-                        <caption class="sr-only">
-                            Daftar perubahan pasca-terbit proyek
-                        </caption>
-                        <thead>
-                            <tr class="border-b border-stroke bg-surface-subtle/80">
-                                <th
-                                    scope="col"
-                                    class="px-4 py-3 text-left text-xs font-semibold tracking-wider text-content-secondary uppercase"
-                                >
-                                    Komponen
-                                </th>
-                                <th
-                                    scope="col"
-                                    class="px-4 py-3 text-right text-xs font-semibold tracking-wider text-content-secondary uppercase"
-                                >
-                                    Nilai lama &rarr; baru
-                                </th>
-                                <th
-                                    scope="col"
-                                    class="px-4 py-3 text-left text-xs font-semibold tracking-wider text-content-secondary uppercase"
-                                >
-                                    Alasan &amp; waktu
-                                </th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <tr
-                                v-for="change in selectedProject.changes"
-                                :key="change.id"
-                                class="border-b border-stroke last:border-b-0"
-                            >
-                                <td class="px-4 py-3 align-top font-semibold text-content">
-                                    {{ change.item_label }}
-                                    <span class="block text-xs font-normal text-content-tertiary">
-                                        Kolom: {{ change.field }}
-                                    </span>
-                                </td>
-                                <td class="px-4 py-3 text-right align-top tabular-nums">
-                                    <span class="text-content-secondary">{{ change.old_value }}</span>
-                                    <span class="mx-1 text-primary" aria-hidden="true">&rarr;</span>
-                                    <span class="font-semibold text-content">{{ change.new_value }}</span>
-                                </td>
-                                <td class="px-4 py-3 align-top text-content-secondary">
-                                    <p v-if="change.reason">&ldquo;{{ change.reason }}&rdquo;</p>
-                                    <p class="mt-0.5 text-xs text-content-tertiary tabular-nums">
-                                        {{ formatDateTime(change.changed_at) }}
-                                    </p>
-                                </td>
-                            </tr>
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-
-            <div class="flex items-center justify-end gap-3 border-t border-stroke bg-surface-subtle/50 px-6 py-4">
-                <Button type="button" variant="primary" @click="closeCcoDialog">
-                    <span>Selesai melihat</span>
+            <template #actions>
+                <Button type="button" variant="secondary" @click="followUpCycleId = null">
+                    {{ bpdReview.detail.cancel }}
                 </Button>
-            </div>
-        </dialog>
+                <Button type="submit" form="follow-up-form" variant="secondary" :loading="followUpForm.processing">
+                    {{ bpdReview.detail.followUpSubmit }}
+                </Button>
+            </template>
+        </Dialog>
+
+        <!-- Dialog riwayat perubahan (CCO) -->
+        <Dialog :open="showCcoDialog" :title="bpdReview.detail.ccoDialogTitle" @close="showCcoDialog = false">
+            <p v-if="!selectedProject?.changes?.length" class="text-sm text-content-secondary">
+                {{ bpdReview.detail.ccoEmpty }}
+            </p>
+            <SummaryList
+                v-else
+                :items="
+                    selectedProject.changes.map((c) => ({
+                        term: `${c.item_label} (${c.field})`,
+                        detail: `${c.old_value} → ${c.new_value}${c.reason ? ` · ${c.reason}` : ''}`,
+                    }))
+                "
+            />
+            <template #actions>
+                <Button type="button" variant="secondary" @click="showCcoDialog = false">
+                    {{ bpdReview.detail.close }}
+                </Button>
+            </template>
+        </Dialog>
     </AppLayout>
 </template>

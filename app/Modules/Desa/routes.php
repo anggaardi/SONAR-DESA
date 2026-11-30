@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Route;
  */
 Route::middleware(['auth', 'village', 'role:desa'])->group(function () {
     Route::get('/desa', [DesaDashboardController::class, 'index'])->name('desa.dashboard');
+    Route::get('/desa/projects', [DesaDashboardController::class, 'projects'])->name('desa.projects.index');
     Route::get('/desa/dashboard', fn () => redirect()->route('desa.dashboard'));
     Route::get('/audits', fn () => redirect()->route('audits.create'))->name('audits.index');
     Route::get('/desa/projects/create', fn () => redirect()->route('audits.create'))->name('desa.projects.create');

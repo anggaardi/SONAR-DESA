@@ -31,6 +31,7 @@ final class PublishProject
      *     lat?: float|numeric-string|string|null,
      *     lng?: float|numeric-string|string|null,
      *     total_ack?: bool|null,
+     *     published_by_role?: string|null,
      *     measurements?: list<array{
      *         name: string,
      *         value: numeric-string|float|int|string,
@@ -186,6 +187,8 @@ final class PublishProject
                 }
             }
 
+            $publishedByRole = ($data['published_by_role'] ?? 'desa') === 'bpd' ? 'bpd' : 'desa';
+
             $project = Project::updateOrCreate(
                 ['audit_id' => $audit->id],
                 [
@@ -203,6 +206,7 @@ final class PublishProject
                     'progress_pct' => 0,
                     'public_status' => PublicStatus::None,
                     'published_at' => $now,
+                    'published_by_role' => $publishedByRole,
                 ]
             );
 

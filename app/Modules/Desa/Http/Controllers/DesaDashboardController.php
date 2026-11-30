@@ -109,4 +109,68 @@ final class DesaDashboardController
             ])->values(),
         ]);
     }
+
+    /**
+     * GET /desa/projects — daftar proyek desa dengan status pemeriksaan harga (DESIGN.md §10).
+     */
+    public function projects(Request $request): Response
+    {
+        $villageId = app(CurrentVillage::class)->id();
+
+        /** @var Village $village */
+        $village = Village::findOrFail($villageId);
+
+        $projects = Project::where('village_id', $villageId)
+            ->with(['audit.items'])
+            ->latest('id')
+            ->get()
+            ->map(function (Project $project): array {
+                $items = $project->audit !== null ? $project->audit->items : collect();
+                $needsCheckCount = $items->filter(fn ($i): bool => $i->label === PriceLabel::NeedsCheck && ! $i->corrected)->count();
+                $aboveStandardItems = $items->filter(fn ($i): bool => $i->label === PriceLabel::AboveStandard);
+                $withinStandardCount = $items->filter(fn ($i): bool => $i->label === PriceLabel::WithinStandard)->count();
+
+                $priceLabelValue = PriceLabel::NoReference->value;
+                $maxOverPct = null;
+                if ($needsCheckCount > 0) {
+                    $priceLabelValue = PriceLabel::NeedsCheck->value;
+                } elseif ($aboveStandardItems->isNotEmpty()) {
+                    $priceLabelValue = PriceLabel::AboveStandard->value;
+                    $maxOverPct = (int) $aboveStandardItems->max('over_pct');
+                } elseif ($withinStandardCount > 0) {
+                    $priceLabelValue = PriceLabel::WithinStandard->value;
+                }
+
+                $totalRp = $project->audit !== null && $project->audit->written_total_rp !== null
+                    ? $project->audit->written_total_rp
+                    : (int) $items->sum('amount_rp');
+
+                return [
+                    'id' => $project->id,
+                    'slug' => $project->slug,
+                    'name' => $project->name,
+                    'type' => $project->type->value,
+                    'fund_source' => $project->fund_source,
+                    'year' => $project->year,
+                    'progress_pct' => $project->progress_pct,
+                    'public_status' => $project->public_status->value,
+                    'is_published' => $project->isPublished(),
+                    'published_at' => $project->published_at?->toIso8601String(),
+                    'total_rp' => $totalRp,
+                    'price_label' => $priceLabelValue,
+                    'max_over_pct' => $maxOverPct,
+                ];
+            })
+            ->values();
+
+        return Inertia::render('desa/Projects', [
+            'village' => [
+                'id' => $village->id,
+                'name' => $village->name,
+                'slug' => $village->slug,
+                'regency' => $village->regency,
+            ],
+            'projects' => $projects,
+        ]);
+    }
 }
