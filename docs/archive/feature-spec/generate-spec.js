@@ -253,7 +253,7 @@ add(Bullets([
   '**Dashboard Prioritas:** Menampilkan proyek dengan urutan: status "Dalam Tinjauan", adanya laporan baru, dan jumlah item di atas standar.',
   '**Pelapor Anonim:** Identitas pelapor disamarkan menjadi `Pelapor A`, `Pelapor B`, `Pelapor C`. Foto dan catatan warga hanya bisa dilihat oleh BPD.',
   '**Ambang Eskalasi Otomatis (F12):** Status publik proyek otomatis berubah menjadi *"Dalam tinjauan BPD sejak <tanggal>"* saat laporan selisih valid mencapai $\ge 3$.',
-  '**Penyimpanan Keputusan & Siklus Baru:** BPD menyimpan hasil tinjauan (`Ditindaklanjuti` / `Tidak ada selisih`) dengan catatan wajib $\ge$ 30 karakter. Setelah disimpan, status publik menampilkan keputusan, siklus lama diarsipkan, dan hitungan laporan siklus baru mulai dari 0.',
+  '**Penyimpanan Keputusan & Siklus Baru:** BPD menyimpan hasil tinjauan (`Ditindak lanjuti` / `Tidak ada selisih`) dengan catatan wajib $\ge$ 30 karakter. Setelah disimpan, status publik menampilkan keputusan, siklus lama diarsipkan, dan hitungan laporan siklus baru mulai dari 0.',
   '**Append-Only Log:** Keputusan BPD yang sudah disimpan tidak bisa diedit/dihapus; koreksi hanya bisa ditambahkan via "Catatan Susulan" bertanggal (F15).',
 ]));
 

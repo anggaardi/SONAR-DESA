@@ -93,10 +93,16 @@ final class SubmitReportRequest extends FormRequest
     public function rules(): array
     {
         $measurementIds = $this->project()->measurements->pluck('id')->all();
+        $isNotFound = $this->boolean('project_not_found');
+        $minPhotos = $isNotFound ? (int) config('sonar.report.not_found_min_photos', 2) : 1;
 
         return [
-            // C4: every measurement of this project is accounted for once, and only those.
-            'answers' => ['required', 'array', 'size:'.count($measurementIds)],
+            'project_not_found' => ['nullable', 'boolean'],
+
+            // C4: every measurement of this project is accounted for once (not required when F22 project_not_found is true).
+            'answers' => $isNotFound
+                ? ['nullable', 'array']
+                : ['required', 'array', 'size:'.count($measurementIds)],
             'answers.*' => ['required', 'array:measurement_id,answer,measured_value'],
             'answers.*.measurement_id' => ['required', 'integer', 'distinct', Rule::in($measurementIds)],
             'answers.*.answer' => ['required', Rule::enum(MeasurementAnswer::class)],
@@ -110,8 +116,8 @@ final class SubmitReportRequest extends FormRequest
                 'gt:0',
             ],
 
-            // C6: 1-3 photos. The camera sends JPEG; the file is re-encoded on save so EXIF/GPS is dropped.
-            'photos' => ['required', 'array', 'min:1', 'max:'.(int) config('sonar.report.max_photos')],
+            // C6 & F22: 1-3 photos normally; 2-3 panoramic photos when project is reported not found.
+            'photos' => ['required', 'array', 'min:'.$minPhotos, 'max:'.(int) config('sonar.report.max_photos')],
             'photos.*' => ['required', 'file', 'mimes:jpeg,png,webp', 'max:10240'],
 
             'note' => ['nullable', 'string', 'max:'.(int) config('sonar.report.max_note_length')],
@@ -140,8 +146,8 @@ final class SubmitReportRequest extends FormRequest
             'answers.*.measured_value.regex' => 'Hasil ukur harus berupa angka, contoh: 8 atau 8,5.',
             'answers.*.measured_value.numeric' => 'Hasil ukur harus berupa angka, contoh: 8 atau 8,5.',
             'answers.*.measured_value.gt' => 'Hasil ukur harus lebih dari 0.',
-            'photos.required' => 'Ambil minimal 1 foto dari kamera.',
-            'photos.min' => 'Ambil minimal 1 foto dari kamera.',
+            'photos.required' => 'Ambil minimal :min foto dari kamera.',
+            'photos.min' => 'Ambil minimal :min foto dari kamera.',
             'photos.max' => 'Foto paling banyak :max.',
             'photos.*.mimes' => 'Foto harus diambil dari kamera.',
             'photos.*.max' => 'Ukuran foto terlalu besar. Ambil ulang fotonya.',
@@ -157,8 +163,10 @@ final class SubmitReportRequest extends FormRequest
 
     public function submission(): ReportSubmission
     {
+        $isNotFound = $this->boolean('project_not_found');
+
         /** @var list<array{measurement_id: int|string, answer: string, measured_value?: string}> $answers */
-        $answers = $this->validated('answers');
+        $answers = $isNotFound ? [] : ($this->validated('answers') ?? []);
 
         /** @var list<UploadedFile> $photos */
         $photos = array_values($this->file('photos', []));
@@ -177,6 +185,7 @@ final class SubmitReportRequest extends FormRequest
             lng: (float) $this->validated('lng'),
             accuracyMeters: (float) $this->validated('accuracy_m'),
             deviceHash: $this->deviceHash(),
+            projectNotFound: $isNotFound,
         );
     }
 

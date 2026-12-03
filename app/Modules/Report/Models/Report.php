@@ -30,6 +30,8 @@ use Illuminate\Support\Carbon;
  * @property string|null $accuracy_m
  * @property string|null $distance_m
  * @property string|null $device_hash
+ * @property bool $is_clustered
+ * @property string|null $cluster_group_id
  * @property string|null $note
  * @property int|null $superseded_by
  * @property string|null $invalid_reason
@@ -49,6 +51,8 @@ use Illuminate\Support\Carbon;
     'accuracy_m',
     'distance_m',
     'device_hash',
+    'is_clustered',
+    'cluster_group_id',
     'note',
     'superseded_by',
     'invalid_reason',
@@ -68,6 +72,7 @@ final class Report extends Model implements OwnedThroughParent
     {
         return [
             'kind' => ReportKind::class,
+            'is_clustered' => 'boolean',
             'bpd_verdict' => ReportVerdict::class,
             'bpd_verified_at' => 'immutable_datetime',
             'bpd_replied_at' => 'immutable_datetime',

@@ -104,7 +104,7 @@ konsisten, kerjakan, lalu catat di DECISIONS.md.
 | Laporan; jenis Selisih, Sesuai, Tidak bisa diukur | `Report`; `ReportKind::Mismatch`, `Match`, `Unmeasurable` |
 | Siklus tinjauan / catatan susulan | `ReviewCycle` / `ReviewNote` |
 | Status publik: tanpa penanda, Dalam tinjauan, Ditinjau | `PublicStatus::None`, `InReview`, `Reviewed` |
-| Hasil BPD: Ditindaklanjuti, Tidak ada selisih | `ReviewOutcome::FollowedUp`, `NoMismatch` |
+| Hasil BPD: Ditindak lanjuti, Tidak ada selisih | `ReviewOutcome::FollowedUp`, `NoMismatch` |
 
 Nilai enum backend sama dengan kunci di `resources/js/lib/labels.ts` (snake_case), sehingga Resource mengirim
 nilai dan Vue memilih teksnya.

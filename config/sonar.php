@@ -49,6 +49,18 @@ return [
         'distance_hints_per_minute' => (int) env('REPORT_DISTANCE_HINTS_PER_MINUTE', 30),
         // D-010: IP is only a rate limit, never stored. Loose on purpose: with CGNAT many warga share one IP.
         'submits_per_minute' => (int) env('REPORT_SUBMITS_PER_MINUTE', 20),
+
+        // Adendum v1.2 (F22): "Proyek tidak ditemukan di lokasi" requires at least 2 panoramic photos.
+        'not_found_min_photos' => (int) env('REPORT_NOT_FOUND_MIN_PHOTOS', 2),
+
+        // Adendum v1.2 (F25): Anomaly cluster detection window & distance threshold.
+        'cluster_window_minutes' => (int) env('REPORT_CLUSTER_WINDOW_MINUTES', 15),
+        'cluster_radius_m' => (int) env('REPORT_CLUSTER_RADIUS_M', 20),
+    ],
+
+    // Adendum v1.2 (F26): UU PDP retention policy for raw citizen GPS coordinates after cycle closure.
+    'privacy' => [
+        'coordinate_retention_days' => (int) env('PRIVACY_COORDINATE_RETENTION_DAYS', 7),
     ],
 
     'review' => [

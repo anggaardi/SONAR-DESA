@@ -51,7 +51,7 @@ final class LoginRequest extends FormRequest
         $credentials = [
             'email' => $this->string('email')->lower()->toString(),
             'password' => $this->string('password')->toString(),
-            'role' => [Role::Desa->value, Role::Bpd->value],
+            'role' => [Role::Desa->value, Role::Bpd->value, Role::Pemda->value],
         ];
 
         if (! Auth::attempt($credentials)) {

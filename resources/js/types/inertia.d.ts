@@ -1,7 +1,7 @@
 // Shared props from App\Modules\Core\Http\Middleware\HandleInertiaRequests::share().
 // Keep both sides in sync when that method changes.
 
-export type Role = 'desa' | 'bpd' | 'warga';
+export type Role = 'desa' | 'bpd' | 'warga' | 'pemda';
 
 export interface AuthUser {
     id: number;

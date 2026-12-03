@@ -10,6 +10,7 @@ use App\Modules\Audit\Enums\AuditStatus;
 use App\Modules\Audit\Enums\PriceLabel;
 use App\Modules\Audit\Models\Audit;
 use App\Modules\Audit\Models\AuditItem;
+use App\Modules\Core\Auth\Role;
 use App\Modules\Core\Village\CurrentVillage;
 use App\Modules\Core\Village\Village;
 use App\Modules\Project\Actions\GenerateProjectQrSvg;
@@ -314,6 +315,8 @@ final class AuditReviewController
             'measurements.required' => 'Parameter ukuran fisik Cek Spek wajib diisi (D2).',
         ]);
 
+        $publishedByRole = $request->user()?->role === Role::Bpd ? 'bpd' : 'desa';
+
         $project = $publishProject->execute($audit, [
             'name' => $validated['name'],
             'type' => ProjectType::from((string) $validated['type']),
@@ -323,6 +326,7 @@ final class AuditReviewController
             'lat' => (string) $validated['lat'],
             'lng' => (string) $validated['lng'],
             'total_ack' => (bool) ($validated['total_ack'] ?? false),
+            'published_by_role' => $publishedByRole,
             'measurements' => $validated['measurements'],
         ]);
 

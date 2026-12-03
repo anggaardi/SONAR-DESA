@@ -22,7 +22,7 @@ final class CountValidMismatchReporters
         return Report::query()
             ->where('project_id', $project->id)
             ->where('cycle_id', $project->current_cycle_id)
-            ->where('kind', ReportKind::Mismatch)
+            ->whereIn('kind', ReportKind::thresholdKinds())
             ->whereNull('invalid_reason')
             ->whereNull('superseded_by')
             ->distinct()

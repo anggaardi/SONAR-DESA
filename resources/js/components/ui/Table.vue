@@ -1,17 +1,17 @@
 <script setup lang="ts">
-// Table: data table with IDDS styling. docs/DESIGN.md §6.
+// Table: data table. docs/DESIGN.md §6. No shadow, rounded-lg border border-stroke.
 // Header: bg-surface-subtle text-sm font-medium text-content-secondary.
-// Rows: divided by border-stroke, hover bg-surface-muted, numbers tabular-nums text-right.
-// On mobile (< sm): collapses to card list via `stackOnMobile` prop.
-// PriceLabel rows get bg-warning-subtle automatically via `highlightRow` slot prop.
+// Rows: h-12, divided by border-stroke, hover bg-surface-muted. Numbers: right-aligned tabular-nums.
+// Highlight: give a <tr> the attribute data-highlight="true" to get bg-warning-subtle ("Perlu dicek" rows).
+// Cells: use <td class="px-4"> (add `tabular-nums text-right` for numbers).
+// stackOnMobile: below sm each row becomes a card; give every <td> a data-label="Nama kolom".
+// Last column for actions: icon button with aria-label="Aksi lainnya".
 
 interface Column {
     key: string;
     label: string;
-    // 'number' aligns right with tabular-nums
+    // 'right' aligns header right (numbers)
     align?: 'left' | 'right';
-    // If true, cell is treated as a row header (th scope="row")
-    isRowHeader?: boolean;
 }
 
 interface Props {
@@ -19,21 +19,26 @@ interface Props {
     // Caption for accessibility (visually hidden unless `showCaption` is true)
     caption: string;
     showCaption?: boolean;
-    // Key of a column whose value determines highlighted rows ('above_standard', 'needs_check')
-    highlightKey?: string;
-    highlightValues?: string[];
+    stackOnMobile?: boolean;
 }
 
 withDefaults(defineProps<Props>(), {
     showCaption: false,
-    highlightKey: undefined,
-    highlightValues: () => ['above_standard', 'needs_check'],
+    stackOnMobile: false,
 });
 </script>
 
 <template>
-    <div class="overflow-hidden rounded-lg border border-stroke">
-        <table class="w-full text-sm">
+    <div class="overflow-x-auto rounded-lg border border-stroke bg-surface">
+        <table
+            :class="[
+                'w-full text-sm text-content',
+                '[&_tbody_tr]:h-12 [&_tbody_tr]:transition-colors [&_tbody_tr:hover]:bg-surface-muted',
+                '[&_tbody_tr[data-highlight=true]]:bg-warning-subtle',
+                stackOnMobile &&
+                    'max-sm:[&_tbody]:block max-sm:[&_tbody_td]:flex max-sm:[&_tbody_td]:justify-between max-sm:[&_tbody_td]:gap-4 max-sm:[&_tbody_td]:py-1 max-sm:[&_tbody_td]:before:font-medium max-sm:[&_tbody_td]:before:text-content-secondary max-sm:[&_tbody_td]:before:content-[attr(data-label)] max-sm:[&_tbody_tr]:block max-sm:[&_tbody_tr]:h-auto max-sm:[&_tbody_tr]:py-2 max-sm:[&_thead]:sr-only',
+            ]"
+        >
             <caption :class="showCaption ? 'mb-2 text-left text-sm font-semibold text-content' : 'sr-only'">
                 {{
                     caption
@@ -46,7 +51,7 @@ withDefaults(defineProps<Props>(), {
                         :key="col.key"
                         scope="col"
                         :class="[
-                            'px-4 py-3 font-medium text-content-secondary',
+                            'px-4 py-3 text-sm font-medium text-content-secondary',
                             col.align === 'right' ? 'text-right' : 'text-left',
                         ]"
                     >

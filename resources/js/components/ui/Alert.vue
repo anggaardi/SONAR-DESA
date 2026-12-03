@@ -1,7 +1,9 @@
 <script setup lang="ts">
 // Alert: status message box. docs/DESIGN.md §6.
-// rounded-lg border with *-subtle background, icon, title (optional), and description.
+// rounded-lg border with *-subtle background, icon, title (font-semibold) and body (text-sm).
 // Always states what happened and what can be done next (ENGINEERING.md §2).
+// The body is a <div>, so slot content may contain block elements and buttons.
+// negative / warning use role="alert"; positive / info use role="status" (polite).
 
 type Color = 'positive' | 'negative' | 'warning' | 'info';
 
@@ -17,21 +19,21 @@ withDefaults(defineProps<Props>(), {
 type Config = {
     classes: string;
     icon: 'check' | 'x' | 'warn' | 'info';
+    role: 'alert' | 'status';
 };
 
 const configs: Record<Color, Config> = {
-    positive: { classes: 'border-positive-border bg-positive-subtle text-positive', icon: 'check' },
-    negative: { classes: 'border-negative-border bg-negative-subtle text-negative', icon: 'x' },
-    warning: { classes: 'border-warning-border bg-warning-subtle text-warning', icon: 'warn' },
-    info: { classes: 'border-info-border bg-info-subtle text-info', icon: 'info' },
+    positive: { classes: 'border-positive-border bg-positive-subtle text-positive', icon: 'check', role: 'status' },
+    negative: { classes: 'border-negative-border bg-negative-subtle text-negative', icon: 'x', role: 'alert' },
+    warning: { classes: 'border-warning-border bg-warning-subtle text-warning', icon: 'warn', role: 'alert' },
+    info: { classes: 'border-info-border bg-info-subtle text-info', icon: 'info', role: 'status' },
 };
 </script>
 
 <template>
-    <div :class="['rounded-lg border p-4', configs[color].classes]" role="alert">
+    <div :class="['rounded-lg border p-4', configs[color].classes]" :role="configs[color].role">
         <div class="flex gap-3">
-            <!-- Icon -->
-            <span class="mt-0.5 flex-shrink-0">
+            <span class="mt-0.5 shrink-0">
                 <svg
                     v-if="configs[color].icon === 'check'"
                     class="h-5 w-5"
@@ -76,9 +78,9 @@ const configs: Record<Color, Config> = {
 
             <div class="min-w-0 flex-1">
                 <p v-if="title" class="font-semibold">{{ title }}</p>
-                <p class="text-sm">
+                <div class="text-sm">
                     <slot />
-                </p>
+                </div>
             </div>
         </div>
     </div>

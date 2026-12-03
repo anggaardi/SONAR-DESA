@@ -53,14 +53,36 @@
     --color-info-border: #84b4fb;
     --color-info-solid: #0049b8;
 
+    /* demo: DESIGN.md §2 only defines text + subtle. border/solid are added so all status families share four roles. */
     --color-demo: #3b1fc6;
     --color-demo-subtle: #e2ddfd;
+    --color-demo-border: #c4b8f9;
+    --color-demo-solid: #3b1fc6;
 }
 @utility no-scrollbar {
     scrollbar-width: none;
 
     &::-webkit-scrollbar {
         display: none;
+    }
+}
+
+@utility thin-scrollbar {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-stroke) transparent;
+
+    &::-webkit-scrollbar {
+        width: 6px;
+        height: 6px;
+    }
+
+    &::-webkit-scrollbar-track {
+        background: transparent;
+    }
+
+    &::-webkit-scrollbar-thumb {
+        background-color: var(--color-stroke);
+        border-radius: 9999px;
     }
 }
 
@@ -73,5 +95,17 @@
     :focus-visible {
         outline: 2px solid var(--color-primary);
         outline-offset: 2px;
+    }
+
+    /* DESIGN.md §12: honour reduced-motion; transitions and animations collapse to near-instant. */
+    @media (prefers-reduced-motion: reduce) {
+        *,
+        ::before,
+        ::after {
+            animation-duration: 0.01ms !important;
+            animation-iteration-count: 1 !important;
+            transition-duration: 0.01ms !important;
+            scroll-behavior: auto !important;
+        }
     }
 }

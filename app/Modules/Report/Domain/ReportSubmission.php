@@ -26,6 +26,8 @@ final readonly class ReportSubmission
         public float $accuracyMeters,
         /** HMAC-SHA256 of the device cookie (D-010), 64 hex characters. */
         public string $deviceHash,
+        /** Adendum v1.2 (F22): true when citizen reports project not found / fictitious at location. */
+        public bool $projectNotFound = false,
     ) {}
 
     /** @return list<MeasurementAnswer> */

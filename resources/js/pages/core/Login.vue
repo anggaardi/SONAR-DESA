@@ -117,7 +117,7 @@ function submit(): void {
                         <button
                             type="submit"
                             :disabled="form.processing"
-                            class="inline-flex items-center justify-center rounded-md bg-primary px-8 py-2 text-sm font-medium text-content-inverse shadow-xs transition-colors hover:bg-primary-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-50"
+                            class="inline-flex items-center justify-center rounded-md bg-primary px-8 py-2 text-sm font-medium text-content-inverse transition-colors hover:bg-primary-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-50"
                         >
                             <span v-if="form.processing">Masuk...</span>
                             <span v-else>Login</span>

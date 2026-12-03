@@ -11,7 +11,7 @@ const page = usePage();
 const demo = computed(() => page.props.demo);
 const choosingRole = ref(false);
 
-const roles: Role[] = ['warga', 'desa', 'bpd'];
+const roles: Role[] = ['warga', 'desa', 'bpd', 'pemda'];
 
 function switchRole(role: Role): void {
     choosingRole.value = false;

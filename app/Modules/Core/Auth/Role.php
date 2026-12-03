@@ -9,10 +9,11 @@ enum Role: string
     case Desa = 'desa';
     case Bpd = 'bpd';
     case Warga = 'warga';
+    case Pemda = 'pemda';
 
-    /** Desa and BPD belong to exactly one village; warga do not (C3). */
+    /** Desa and BPD belong to exactly one village; warga and pemda do not (C3, DP1). */
     public function belongsToVillage(): bool
     {
-        return $this !== self::Warga;
+        return $this === self::Desa || $this === self::Bpd;
     }
 }

@@ -589,7 +589,7 @@ it('preserves historical target snapshot on citizen reports across subsequent CC
     $this->actingAs($bpd)
         ->post("/bpd/projects/{$project->id}/outcome", [
             'result' => ReviewOutcome::FollowedUp->value,
-            'note' => 'Sudah ditindaklanjuti sesuai dengan adendum CCO resmi.',
+            'note' => 'Sudah Ditindak lanjuti sesuai dengan adendum CCO resmi.',
         ])
         ->assertRedirect();
 
@@ -615,7 +615,7 @@ it('preserves historical target snapshot on citizen reports across subsequent CC
             ->where('project.public_status', 'reviewed')
             ->where('project.in_review_since', fn ($value) => is_string($value) && $value !== '')
             ->where('project.review.outcome', 'followed_up')
-            ->where('project.review.note', 'Sudah ditindaklanjuti sesuai dengan adendum CCO resmi.')
+            ->where('project.review.note', 'Sudah Ditindak lanjuti sesuai dengan adendum CCO resmi.')
             ->where('project.review.notes.0.note', 'Pemdes telah menyesuaikan dokumen kontrak dan berita acara lapangan.')
             ->has('project.published_reports', 1)
             ->where('project.measurements.0.value', '15')

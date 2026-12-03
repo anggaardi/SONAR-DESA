@@ -63,6 +63,7 @@ final class VillageCloner
                 'name' => $template->name,
                 'slug' => 'demo-'.Str::lower(Str::random(12)),
                 'regency' => $template->regency,
+                'district' => $template->district,
                 'is_demo' => true,
                 'demo_expires_at' => now()->addHours((int) config('sonar.demo.ttl_hours')),
             ]);
@@ -94,10 +95,12 @@ final class VillageCloner
                 Role::Desa => 'Pemerintah Desa (demo)',
                 Role::Bpd => 'BPD (demo)',
                 Role::Warga => 'Warga (demo)',
+                Role::Pemda => 'Pemda (demo)',
             },
             'email' => "demo-{$role->value}-{$village->id}@demo.sonar-desa.test",
             'role' => $role,
             'village_id' => $village->id,
+            'regency' => $role === Role::Pemda ? $village->regency : null,
             'password' => null,
         ]);
     }

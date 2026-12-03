@@ -1,0 +1,34 @@
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+
+return new class extends Migration
+{
+    public function up(): void
+    {
+        Schema::table('users', function (Blueprint $table): void {
+            $table->string('regency')->nullable()->after('village_id')->index();
+        });
+
+        Schema::table('villages', function (Blueprint $table): void {
+            $table->string('district')->nullable()->after('regency')->index();
+        });
+    }
+
+    public function down(): void
+    {
+        Schema::table('users', function (Blueprint $table): void {
+            $table->dropIndex(['regency']);
+            $table->dropColumn('regency');
+        });
+
+        Schema::table('villages', function (Blueprint $table): void {
+            $table->dropIndex(['district']);
+            $table->dropColumn('district');
+        });
+    }
+};

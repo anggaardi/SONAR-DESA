@@ -173,3 +173,25 @@ Format entri:
 - Consequences: data laporan lebih sedikit (sejalan dengan PRD Fitur Inti 8.3). BPD tidak bisa memilah laporan
   per banjar.
 - Spec reference: PRD Arsitektur 14.4 (F30).
+
+## D-012 · Penyelarasan token demo, navigasi publik, dan audit checklist DESIGN.md
+- Date: 28 Nov 2026 · Status: accepted · Owner: Tim UI
+- Context: Saat menerapkan `docs/DESIGN.md` secara menyeluruh pada seluruh `resources/js/`, ditemukan
+  beberapa kebutuhan praktis yang belum dirinci di `docs/DESIGN.md`:
+  1. Tabel warna status §2 hanya mencantumkan teks & latar untuk `demo` (tanpa border & solid), padahal
+     komponen `Badge` dan kartu sampel demo di `Check.vue` memerlukan border semantik tanpa hex mentah.
+  2. Layar daftar proyek desa (`/d/{slug}`) dan `Laporan Saya` (`/laporan-saya`) mempertahankan
+     `DesktopSidebar` dan `BottomNav` untuk navigasi antar halaman warga di desktop dan HP.
+  3. Di `resources/js/features/project/QrScannerDialog.vue`, impor `qr-scanner` masih memerlukan
+     pemasangan paket di container `vite` agar `vue-tsc` lulus 100% tanpa error eksternal.
+- Decision:
+  - Menambahkan `--color-demo-border: #c4b8f9` dan `--color-demo-solid: #3b1fc6` di `@theme` `resources/css/app.css`
+    agar keluarga status `demo` memiliki 4 peran seragam seperti `positive`/`negative`/`warning`/`info`.
+  - Mempertahankan `DesktopSidebar` dan `BottomNav` pada halaman jelajah desa & `Laporan Saya` dengan
+    radius maksimal `rounded-lg` dan tanpa shadow pada kartu/navigasi.
+  - Seluruh layar aplikasi (`AppLayout`) menggunakan komponen standar `PageHeader`, `StatCard`, `CardHeader`,
+    `ChartCard`, `ProgressList`, `ListCard`, `TableCard`, dan layar warga (`PublicLayout`) menggunakan
+    kanvas `bg-surface` (`max-w-md`) dengan `Stepper` dan `SummaryList`.
+- Consequences: Grep checklist bagian 15 (palet default Tailwind, `bg-gradient`, `shadow-md+`,
+  `rounded-xl+`, hex mentah) kini kosong (0 temuan) di seluruh `resources/js/`.
+- Spec reference: `docs/DESIGN.md` §§ 2, 4, 5, 6, 7, 8, 10, 15; D-006.

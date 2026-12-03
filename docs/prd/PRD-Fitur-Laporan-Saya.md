@@ -42,7 +42,7 @@ Menambahkan satu menu khusus di navigasi warga (mobile & desktop) menuju **`/lap
    - Status laporan netral (`Aktif dihitung`, `Digantikan`, atau `Tidak dihitung`) **tanpa** membocorkan kolom sensitif internal seperti `invalid_reason`, koordinat mentah, maupun `device_hash`.
    - Progres ambang proyek pada siklus laporan tersebut (`x dari 3 warga`, sinkron dengan aturan ambang `config('sonar.review.threshold')`).
 3. **Status Tindak Lanjut BPD (Sinkron dengan M5):**
-   - Status proyek: belum dalam tinjauan (`none`), **`Dalam tinjauan BPD sejak ...`** (`in_review`), atau **`Ditinjau BPD: Ditindaklanjuti` / `Tidak ada selisih`** (`reviewed`).
+   - Status proyek: belum dalam tinjauan (`none`), **`Dalam tinjauan BPD sejak ...`** (`in_review`), atau **`Ditinjau BPD: Ditindak lanjuti` / `Tidak ada selisih`** (`reviewed`).
    - Saat berstatus `reviewed`, menampilkan hasil resmi (`ReviewOutcome`), catatan keputusan BPD (`review_cycles.note`), tanggal putusan (`closed_at`), dan daftar catatan susulan resmi (`review_notes`).
 4. **Info Sesi Warga & Tombol Keluar:**
    - Untuk **akun Google asli**: menampilkan info akun warga yang sedang aktif + tombol **Keluar** (`POST /logout`).
@@ -91,7 +91,7 @@ flowchart TD
 4. Juri menekan **"Cek Spek di Proyek Contoh"**, menekan **"Pakai foto & lokasi contoh"**, memilih **"Ada yang tidak sesuai"**, lalu mengirim laporan.
 5. Di layar konfirmasi **`Laporanmu masuk ke BPD`**, juri melihat ambang tercapai (`3 dari 3 warga`) lalu menekan **"Lihat di Laporan Saya"** (atau lewat menu navigasi).
 6. Laporan demo tadi langsung tampil di `/laporan-saya` dengan status **`Aktif dihitung`**, progres **`3 dari 3 warga`**, dan Status Tindak Lanjut BPD **`Dalam tinjauan BPD sejak ...`**.
-7. *(Opsional lanjutan)* Juri menekan **"Ganti peran" -> "BPD"**, menyelesaikan tinjauan proyek dengan hasil **`Ditindaklanjuti`** + catatan resmi BPD, lalu kembali ke peran **"Warga"** dan membuka **"Laporan Saya"** -> kartu laporannya otomatis tersinkron menjadi **`Ditinjau BPD: Ditindaklanjuti`** lengkap dengan catatan resmi BPD!
+7. *(Opsional lanjutan)* Juri menekan **"Ganti peran" -> "BPD"**, menyelesaikan tinjauan proyek dengan hasil **`Ditindak lanjuti`** + catatan resmi BPD, lalu kembali ke peran **"Warga"** dan membuka **"Laporan Saya"** -> kartu laporannya otomatis tersinkron menjadi **`Ditinjau BPD: Ditindak lanjuti`** lengkap dengan catatan resmi BPD!
 
 ---
 
@@ -130,7 +130,7 @@ Mengingat mekanisme `SubmitReviewOutcome` di M5 menutup `ReviewCycle` lama (`clo
    - Untuk laporan pada siklus yang sudah ditutup (`cycle.closed_at !== null`), angka ini tetap merefleksikan hitungan pelapor selisih pada siklus saat laporan tersebut dikirim (misal `3 dari 3 warga`), bukan `0 dari 3` dari siklus baru.
 2. **Status Tindak Lanjut BPD (`bpd_review`):**
    - **Prioritas 1 — Siklus laporan sudah ditutup (`$report->cycle?->closed_at !== null`):**
-     - `status = 'reviewed'`, mengambil `outcome` (`ReviewOutcome::FollowedUp` -> `"Ditindaklanjuti"`, `ReviewOutcome::NoMismatch` -> `"Tidak ada selisih"`), `note` (`review_cycles.note`), `in_review_since`, `reviewed_at` (`closed_at`), serta daftar `notes` dari `review_notes` milik siklus tersebut urut kronologis (`created_at ASC`).
+     - `status = 'reviewed'`, mengambil `outcome` (`ReviewOutcome::FollowedUp` -> `"Ditindak lanjuti"`, `ReviewOutcome::NoMismatch` -> `"Tidak ada selisih"`), `note` (`review_cycles.note`), `in_review_since`, `reviewed_at` (`closed_at`), serta daftar `notes` dari `review_notes` milik siklus tersebut urut kronologis (`created_at ASC`).
    - **Prioritas 2 — Proyek berstatus `PublicStatus::InReview` pada siklus berjalan:**
      - `status = 'in_review'`, mengambil `in_review_since` dari `$project->currentCycle?->in_review_since`.
    - **Prioritas 3 — Proyek berstatus `PublicStatus::Reviewed` (misal laporan dikirim di siklus baru setelah tinjauan sebelumnya selesai):**
@@ -218,7 +218,7 @@ Menggunakan `Card.vue` (`rounded-lg border border-stroke bg-surface`) dengan hie
 4. **Blok Status Tindak Lanjut BPD (Sinkron M5):**
    - **`in_review` (`Dalam tinjauan BPD`):** Kotak `border-warning-border bg-warning-subtle text-warning` menampilkan `Dalam tinjauan BPD sejak {tanggal}` + penjelasan netral *"Laporan warga pada proyek ini sedang diperiksa oleh BPD."*
    - **`reviewed` (`Ditinjau BPD`):** Kotak `border-info-border bg-info-subtle text-info` menampilkan:
-     - Judul: **`Ditinjau BPD: Ditindaklanjuti`** atau **`Ditinjau BPD: Tidak ada selisih`** (`publicStatus.reviewed`) + tanggal putusan WITA (`formatDate(reviewed_at)`).
+     - Judul: **`Ditinjau BPD: Ditindak lanjuti`** atau **`Ditinjau BPD: Tidak ada selisih`** (`publicStatus.reviewed`) + tanggal putusan WITA (`formatDate(reviewed_at)`).
      - Catatan resmi putusan BPD (`review.note`).
      - Daftar **Catatan Tindak Lanjut BPD** (`review.notes` dari `review_notes`, bila ada) beserta tanggal masing-masing catatan.
      - Keterangan tambahan netral jika laporan dikirim pada siklus baru setelah putusan tersebut.
@@ -383,7 +383,7 @@ export interface MyReportsPageProps {
 | **LS-06** | Warga Google mengirim laporan ke-1 (`Sesuai`), lalu mengirim laporan ke-2 (`Selisih`) di proyek & siklus sama | Membuka `/laporan-saya` | Kedua laporan muncul urut terbaru di atas: laporan ke-2 berstatus `Aktif dihitung`, laporan ke-1 berstatus `Digantikan`. |
 | **LS-07** | BPD menandai sebuah laporan tidak valid (`invalid_reason = "Foto tidak relevan"`) | Pelapor membuka `/laporan-saya` | Status laporan tampil netral sebagai `Tidak dihitung`. Props Inertia **tidak** mengandung `invalid_reason`, `lat`, `lng`, `device_hash`, atau `google_id`. |
 | **LS-08** | Proyek yang dilaporkan warga mencapai 3 pelapor selisih valid (`public_status = in_review`) | Pelapor membuka `/laporan-saya` | Kartu laporan menampilkan `3 dari 3 warga` dan status tindak lanjut **`Dalam tinjauan BPD sejak ...`** (WITA). |
-| **LS-09** | BPD menutup tinjauan proyek (`Ditindaklanjuti` + catatan + 1 catatan susulan `review_notes`, sehingga `current_cycle_id` bergeser ke siklus baru) | Pelapor dari siklus tersebut membuka `/laporan-saya` | Kartu laporan tetap menampilkan progres ambang siklus tersebut (tidak mendadak `0 dari 3`), status **`Ditinjau BPD: Ditindaklanjuti`**, catatan resmi putusan BPD, dan catatan susulan BPD (sinkron dengan M5). |
+| **LS-09** | BPD menutup tinjauan proyek (`Ditindak lanjuti` + catatan + 1 catatan susulan `review_notes`, sehingga `current_cycle_id` bergeser ke siklus baru) | Pelapor dari siklus tersebut membuka `/laporan-saya` | Kartu laporan tetap menampilkan progres ambang siklus tersebut (tidak mendadak `0 dari 3`), status **`Ditinjau BPD: Ditindak lanjuti`**, catatan resmi putusan BPD, dan catatan susulan BPD (sinkron dengan M5). |
 | **LS-10** | Warga A dan Warga B melapor di desa yang sama; atau Sesi Demo A dan Sesi Demo B aktif bersamaan | Warga A membuka `/laporan-saya` | Hanya laporan milik Warga A yang tampil; laporan Warga B dan Sesi Demo lain tidak pernah muncul. |
 | **LS-11** | Warga login dengan akun Google asli | Melihat blok sesi di `/laporan-saya` dan menekan **"Keluar"** (`POST /logout`) | Info sesi Google tampil (tanpa email demo), tombol Keluar memanggil `POST /logout`, mengakhiri sesi, dan mengarahkan ke `/`. |
 | **LS-12** | Warga sedang dalam sesi `Warga (demo)` | Membuka `/laporan-saya` | Menampilkan badge sesi demo terisolasi (tanpa email `@demo.sonar-desa.test` dan tanpa tombol `POST /logout`). |

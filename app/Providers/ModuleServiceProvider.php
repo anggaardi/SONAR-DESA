@@ -14,7 +14,7 @@ use Illuminate\Support\ServiceProvider;
 final class ModuleServiceProvider extends ServiceProvider
 {
     /** Order matters only for readability; modules do not depend on load order. */
-    public const MODULES = ['Core', 'Standard', 'Audit', 'Project', 'Report', 'Review', 'Demo', 'Desa'];
+    public const MODULES = ['Core', 'Standard', 'Audit', 'Project', 'Report', 'Review', 'Demo', 'Desa', 'Pemda'];
 
     public function boot(): void
     {

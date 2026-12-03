@@ -79,7 +79,7 @@ function restartDemo(): void {
         <div class="flex items-center gap-3 border-b border-stroke px-5 py-4">
             <Link href="/" class="flex items-center gap-3 text-content transition-colors hover:text-primary">
                 <div
-                    class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary text-content-inverse shadow-xs"
+                    class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary text-content-inverse"
                     aria-hidden="true"
                 >
                     <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -118,7 +118,7 @@ function restartDemo(): void {
             <Link
                 href="/"
                 :class="[
-                    'flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary',
+                    'flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary',
                     activeTab === 'beranda'
                         ? 'bg-primary-subtle font-semibold text-primary'
                         : 'text-content-secondary hover:bg-surface-muted hover:text-content',
@@ -140,7 +140,7 @@ function restartDemo(): void {
                 v-if="isVillagePage"
                 type="button"
                 :class="[
-                    'flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary',
+                    'flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary',
                     activeTab === 'cari-proyek' || activeTab === 'cari-desa'
                         ? 'bg-primary-subtle font-semibold text-primary'
                         : 'text-content-secondary hover:bg-surface-muted hover:text-content',
@@ -161,7 +161,7 @@ function restartDemo(): void {
                 v-else-if="villageExploreHref"
                 :href="villageExploreHref"
                 :class="[
-                    'flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary',
+                    'flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary',
                     activeTab === 'cari-proyek' || activeTab === 'cari-desa'
                         ? 'bg-primary-subtle font-semibold text-primary'
                         : 'text-content-secondary hover:bg-surface-muted hover:text-content',
@@ -183,7 +183,7 @@ function restartDemo(): void {
                 v-if="showMyReports"
                 href="/laporan-saya"
                 :class="[
-                    'flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary',
+                    'flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary',
                     activeTab === 'laporan-saya'
                         ? 'bg-primary-subtle font-semibold text-primary'
                         : 'text-content-secondary hover:bg-surface-muted hover:text-content',
@@ -204,7 +204,7 @@ function restartDemo(): void {
             <button
                 type="button"
                 :class="[
-                    'flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary',
+                    'flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary',
                     activeTab === 'pindai-qr'
                         ? 'bg-primary-subtle font-semibold text-primary'
                         : 'text-content-secondary hover:bg-surface-muted hover:text-content',
@@ -226,7 +226,7 @@ function restartDemo(): void {
             <button
                 type="button"
                 :class="[
-                    'flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary',
+                    'flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary',
                     activeTab === 'bantuan'
                         ? 'bg-primary-subtle font-semibold text-primary'
                         : 'text-content-secondary hover:bg-surface-muted hover:text-content',
@@ -248,7 +248,7 @@ function restartDemo(): void {
             <button
                 type="button"
                 :class="[
-                    'flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary',
+                    'flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary',
                     activeTab === 'plang'
                         ? 'bg-primary-subtle font-semibold text-primary'
                         : 'text-content-secondary hover:bg-surface-muted hover:text-content',
@@ -268,7 +268,7 @@ function restartDemo(): void {
 
             <!-- Demo Card di Sidebar (ala FigCraft deskSidebar) -->
             <div v-if="demo" class="mt-4 px-1">
-                <div class="rounded-xl bg-demo-subtle p-3.5 text-demo">
+                <div class="rounded-lg bg-demo-subtle p-3.5 text-demo">
                     <div class="flex items-center gap-2">
                         <svg class="h-4 w-4 shrink-0 text-demo" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                             <path
@@ -283,7 +283,7 @@ function restartDemo(): void {
                     <p class="mt-1.5 text-xs leading-tight text-demo">Peran: {{ demoRoleText }}</p>
                     <button
                         type="button"
-                        class="mt-2.5 inline-flex h-6 w-full items-center justify-center rounded-md bg-white text-[11px] font-semibold text-demo shadow-2xs transition-colors hover:bg-surface-muted"
+                        class="mt-2.5 inline-flex h-6 w-full items-center justify-center rounded-md bg-white text-[11px] font-semibold text-demo transition-colors hover:bg-surface-muted"
                         @click="showRolePicker = !showRolePicker"
                     >
                         Ganti Peran Demo
@@ -313,7 +313,7 @@ function restartDemo(): void {
             <div v-else class="mt-4 px-1">
                 <Link
                     href="/demo"
-                    class="flex items-center justify-between rounded-xl bg-demo-subtle px-3 py-2.5 text-xs font-semibold text-demo transition-colors hover:bg-demo-subtle/80"
+                    class="flex items-center justify-between rounded-lg bg-demo-subtle px-3 py-2.5 text-xs font-semibold text-demo transition-colors hover:bg-demo-subtle/80"
                 >
                     <span class="flex items-center gap-2">
                         <svg class="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">

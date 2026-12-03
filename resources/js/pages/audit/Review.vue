@@ -1,9 +1,17 @@
 <script setup lang="ts">
-import { Head, Link, router, usePage } from '@inertiajs/vue3';
+// Halaman "Periksa rincian RAB" (/audits/{id}). docs/DESIGN.md §§7.4, 8.8-8.10, 9.2, 9.5, 10.
+// - PageHeader: H1 "Periksa rincian RAB" + kalimat fungsi (§9.2).
+// - Grid 12 kolom: pratinjau dokumen asli (sticky) di kiri; TotalCheck (SummaryList + Checkbox 44px)
+//   dan AuditItemsTable (ReviewTable 25 baris/halaman) di kanan.
+// - StickyActionBar di bawah dengan pb-24 pada konten halaman agar baris terakhir tidak tertimpa.
+// - Aksi hapus berkas memakai ghost-danger + Dialog konfirmasi.
+
+import { Head, router, usePage } from '@inertiajs/vue3';
 import { computed, onUnmounted, ref, watch } from 'vue';
 import Alert from '@/components/ui/Alert.vue';
 import Button from '@/components/ui/Button.vue';
-import Card from '@/components/ui/Card.vue';
+import PageHeader from '@/components/ui/dashboard/PageHeader.vue';
+import Dialog from '@/components/ui/Dialog.vue';
 import AuditItemsTable from '@/features/audit/AuditItemsTable.vue';
 import DocumentViewer from '@/features/audit/DocumentViewer.vue';
 import PublishBar from '@/features/audit/PublishBar.vue';
@@ -13,6 +21,7 @@ import PublishSuccessModal, { type PublishedProjectData } from '@/features/proje
 import PublishWizardModal from '@/features/project/PublishWizardModal.vue';
 import PemdesLayout from '@/layouts/PemdesLayout.vue';
 import { formatDate } from '@/lib/format';
+import { auditReview } from '@/lib/labels';
 import type { AuditItemData, AuditItemFormPayload, AuditSummary, PriceStandardItem } from '@/types/audit';
 
 interface Props {
@@ -113,12 +122,12 @@ const isEditableAudit = computed(() => props.audit.status !== 'published' && !pr
 
 const sourceLabel = computed(() => {
     if (props.audit.source === 'ocr_ai' || props.audit.source === 'ocr') {
-        return 'Dibaca otomatis';
+        return auditReview.sourceLabels.ocr;
     }
     if (props.audit.source === 'demo_sample') {
-        return 'Contoh RAB';
+        return auditReview.sourceLabels.demo_sample;
     }
-    return 'Unggah berkas';
+    return auditReview.sourceLabels.upload;
 });
 
 // Retry reading
@@ -169,16 +178,15 @@ function handleReplaceFileChange(event: Event): void {
     );
 }
 
+const showDeleteAuditDialog = ref(false);
 const isDeletingAudit = ref(false);
-function deleteAudit(): void {
-    if (!confirm(`Yakin ingin menghapus dokumen RAB "${props.audit.file_name}" beserta draf ini?`)) {
-        return;
-    }
 
+function confirmDeleteAudit(): void {
     isDeletingAudit.value = true;
     router.delete(`/audits/${props.audit.id}`, {
         onFinish: () => {
             isDeletingAudit.value = false;
+            showDeleteAuditDialog.value = false;
         },
     });
 }
@@ -236,11 +244,9 @@ function confirmItem(item: AuditItemData): void {
 }
 
 function deleteItem(item: AuditItemData): void {
-    if (confirm(`Yakin ingin menghapus baris belanja "${item.raw_name}"?`)) {
-        router.delete(`/audits/${props.audit.id}/items/${item.id}`, {
-            preserveScroll: true,
-        });
-    }
+    router.delete(`/audits/${props.audit.id}/items/${item.id}`, {
+        preserveScroll: true,
+    });
 }
 
 // Modals
@@ -262,92 +268,71 @@ watch(
 
 <template>
     <PemdesLayout :village="village" active-nav="audits">
-        <Head :title="`Periksa rincian RAB #${audit.id} - ${village.name}`" />
+        <Head :title="`${auditReview.title} · ${village.name}`" />
 
-        <template #breadcrumb>
-            <Link href="/" class="transition-colors hover:text-primary">Beranda</Link>
-            <span>/</span>
-            <Link href="/desa" class="transition-colors hover:text-primary">Pemerintah Desa</Link>
-            <span>/</span>
-            <span class="font-medium text-content">Periksa RAB #{{ audit.id }}</span>
-        </template>
+        <PageHeader
+            :title="auditReview.title"
+            :description="auditReview.description"
+            :breadcrumbs="[{ label: 'Ringkasan', href: '/desa' }, { label: auditReview.title }]"
+        >
+            <template #actions>
+                <input
+                    ref="replaceFileInputRef"
+                    type="file"
+                    accept=".pdf,application/pdf,image/jpeg,image/png,image/jpg"
+                    class="hidden"
+                    @change="handleReplaceFileChange"
+                />
 
-        <div class="space-y-6">
-            <!-- Header -->
-            <div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-                <div>
-                    <h1 class="text-2xl font-semibold tracking-tight text-content sm:text-3xl">Periksa rincian RAB</h1>
-                    <p class="mt-1 text-sm text-content-secondary">
-                        Cocokkan tabel dengan dokumen asli. Periksa semua baris kuning sebelum menerbitkan.
-                    </p>
+                <div v-if="isEditableAudit" class="flex flex-wrap items-center gap-2">
+                    <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        :loading="isReplacingFile"
+                        @click="triggerReplaceFile"
+                    >
+                        {{
+                            isReplacingFile ? auditReview.fileCard.replacingAction : auditReview.fileCard.replaceAction
+                        }}
+                    </Button>
+
+                    <Button
+                        type="button"
+                        variant="ghost-danger"
+                        size="sm"
+                        :loading="isDeletingAudit"
+                        @click="showDeleteAuditDialog = true"
+                    >
+                        {{ isDeletingAudit ? auditReview.fileCard.deletingAction : auditReview.fileCard.deleteAction }}
+                    </Button>
                 </div>
+            </template>
+        </PageHeader>
 
-                <!-- File Info Card -->
-                <Card padding="base" surface="subtle" class="shrink-0">
-                    <div class="flex flex-wrap items-center gap-3">
-                        <div class="min-w-0">
-                            <span
-                                class="block max-w-[220px] truncate text-xs font-semibold text-content"
-                                :title="audit.file_name"
-                            >
-                                {{ audit.file_name }}
-                            </span>
-                            <span class="block text-xs text-content-tertiary tabular-nums">
-                                {{ audit.created_at ? formatDate(audit.created_at) : 'Hari ini' }} &middot;
-                                {{ sourceLabel }}
-                                <template v-if="audit.read_ms">
-                                    &middot; {{ (audit.read_ms / 1000).toFixed(1) }} dtk
-                                </template>
-                            </span>
-                        </div>
-
-                        <input
-                            ref="replaceFileInputRef"
-                            type="file"
-                            accept=".pdf,application/pdf,image/jpeg,image/png,image/jpg"
-                            class="hidden"
-                            @change="handleReplaceFileChange"
-                        />
-
-                        <div v-if="isEditableAudit" class="flex items-center gap-2 border-l border-stroke pl-3">
-                            <Button
-                                type="button"
-                                variant="secondary"
-                                size="sm"
-                                :loading="isReplacingFile"
-                                @click="triggerReplaceFile"
-                            >
-                                {{ isReplacingFile ? 'Mengunggah...' : 'Ganti berkas' }}
-                            </Button>
-
-                            <Button
-                                type="button"
-                                variant="danger"
-                                size="sm"
-                                :loading="isDeletingAudit"
-                                @click="deleteAudit"
-                            >
-                                {{ isDeletingAudit ? 'Menghapus...' : 'Hapus' }}
-                            </Button>
-                        </div>
-                    </div>
-                </Card>
-            </div>
+        <!-- Content wrapper with pb-24 so StickyActionBar never covers the last row (§8.10) -->
+        <div class="space-y-6 pb-24">
+            <!-- Document metadata strip -->
+            <p class="text-sm text-content-secondary tabular-nums">
+                <span class="font-medium text-content">{{ audit.file_name }}</span>
+                · {{ audit.created_at ? formatDate(audit.created_at) : 'Hari ini' }} · {{ sourceLabel }}
+                <template v-if="audit.read_ms"> · {{ (audit.read_ms / 1000).toFixed(1) }} dtk </template>
+            </p>
 
             <!-- Flash Success -->
             <Alert v-if="page.props.flash?.success" color="positive">
                 {{ page.props.flash.success }}
             </Alert>
 
-            <!-- Dual-view Workspace -->
+            <!-- Dual-view Workspace (DESIGN.md §7.4 & §10) -->
             <div class="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
-                <!-- Left Panel: Original Document -->
-                <div class="lg:col-span-5">
+                <!-- Left Panel: Original Document (sticky on desktop) -->
+                <div class="lg:sticky lg:top-20 lg:col-span-5">
                     <DocumentViewer :file-name="audit.file_name" :file-url="audit.file_url" />
                 </div>
 
-                <!-- Right Panel: Status / Table / Publish Bar -->
-                <div class="space-y-4 lg:col-span-7">
+                <!-- Right Panel: Status / TotalCheck / ReviewTable -->
+                <div class="space-y-6 lg:col-span-7">
                     <ReadingStatus
                         v-if="audit.status === 'reading' || audit.status === 'read_failed'"
                         :status="audit.status"
@@ -385,13 +370,40 @@ watch(
                             @delete-item="deleteItem"
                             @submit-add="handleAddItem"
                             @submit-edit="handleEditItem"
+                            @open-wizard="isWizardOpen = true"
                         />
-
-                        <PublishBar :summary="summary" :project="project" @open-wizard="isWizardOpen = true" />
                     </template>
                 </div>
             </div>
         </div>
+
+        <!-- StickyActionBar (§8.10) -->
+        <PublishBar
+            v-if="audit.status !== 'reading' && audit.status !== 'read_failed'"
+            :summary="summary"
+            :project="project"
+            @open-wizard="isWizardOpen = true"
+        />
+
+        <!-- Delete Audit Confirmation Dialog (§8.9) -->
+        <Dialog
+            :open="showDeleteAuditDialog"
+            :title="auditReview.fileCard.deleteDialogTitle"
+            persistent
+            @close="showDeleteAuditDialog = false"
+        >
+            <p class="text-sm text-content-secondary">
+                {{ auditReview.fileCard.deleteDialogBody(audit.file_name) }}
+            </p>
+            <template #actions>
+                <Button type="button" variant="secondary" @click="showDeleteAuditDialog = false">
+                    {{ auditReview.row.cancel }}
+                </Button>
+                <Button type="button" variant="danger" :loading="isDeletingAudit" @click="confirmDeleteAudit">
+                    {{ auditReview.fileCard.deleteDialogConfirm }}
+                </Button>
+            </template>
+        </Dialog>
 
         <!-- Publish Wizard Modal -->
         <PublishWizardModal

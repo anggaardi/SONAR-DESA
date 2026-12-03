@@ -114,7 +114,7 @@ const MUTED = '#868e96';
 
   const s1 = s.rect(60, 130, 320, 140, { fill: C.gray, label: ['Status: Tanpa Penanda', '< 3 Laporan Selisih Valid', 'Warga Cek Spek di Lokasi', 'Netral, tidak pernah lencana hijau'], size: 15 });
   const s2 = s.rect(540, 130, 340, 140, { fill: C.yellow, label: ['Status: "Dalam Tinjauan BPD"', 'Eskalasi Otomatis (>= 3 Laporan Valid)', 'Muncul Lencana Publik Kuning', 'BPD Meninjau Foto & Hasil Ukur'], size: 15 });
-  const s3 = s.rect(1020, 130, 320, 140, { fill: C.blue, label: ['Status: "Ditinjau BPD"', 'BPD Simpan Hasil + Catatan >=30 char', 'Pilihan: Ditindaklanjuti / Sesuai', 'Lencana Biru Publik Tampil'], size: 15 });
+  const s3 = s.rect(1020, 130, 320, 140, { fill: C.blue, label: ['Status: "Ditinjau BPD"', 'BPD Simpan Hasil + Catatan >=30 char', 'Pilihan: Ditindak lanjuti / Sesuai', 'Lencana Biru Publik Tampil'], size: 15 });
 
   s.arrow([s1.r, s2.l], { label: 'Laporan ke-3 Masuk' });
   s.arrow([s2.r, s3.l], { label: 'BPD Simpan Keputusan' });

@@ -39,6 +39,7 @@ use Illuminate\Support\Carbon;
  * @property int|null $current_cycle_id
  * @property PublicStatus $public_status
  * @property Carbon|null $published_at
+ * @property string $published_by_role
  */
 #[Fillable([
     'village_id',
@@ -55,6 +56,7 @@ use Illuminate\Support\Carbon;
     'current_cycle_id',
     'public_status',
     'published_at',
+    'published_by_role',
 ])]
 #[UseFactory(ProjectFactory::class)]
 final class Project extends Model
@@ -138,7 +140,7 @@ final class Project extends Model
     public function resolveRouteBinding($value, $field = null): ?Model
     {
         $user = auth()->user();
-        if ($user instanceof User && ! $user->hasRole(Role::Desa)) {
+        if ($user instanceof User && ! $user->hasRole(Role::Desa) && ! $user->hasRole(Role::Bpd)) {
             abort(403, 'Akses ditolak');
         }
 
