@@ -67,6 +67,25 @@
     }
 }
 
+@utility thin-scrollbar {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-stroke) transparent;
+
+    &::-webkit-scrollbar {
+        width: 6px;
+        height: 6px;
+    }
+
+    &::-webkit-scrollbar-track {
+        background: transparent;
+    }
+
+    &::-webkit-scrollbar-thumb {
+        background-color: var(--color-stroke);
+        border-radius: 9999px;
+    }
+}
+
 @layer base {
     html {
         background-color: var(--color-surface);

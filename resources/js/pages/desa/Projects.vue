@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Halaman "Proyek" (/desa/projects). docs/DESIGN.md §§6, 9, 10.
 // - PageHeader: H1 "Proyek" + kalimat fungsi (§9.2) + satu tombol primary "Tambah proyek".
-// - Search + status filter + responsive Table (stackOnMobile) with Badge status & PriceLabel.
+// - Status filter + responsive Table (stackOnMobile) with Badge status & PriceLabel (search via AppLayout navbar).
 // - EmptyState (§9.3) for both no-projects and empty-search-results states.
 
 import { Head, Link } from '@inertiajs/vue3';
@@ -149,52 +149,23 @@ function resetFilters(): void {
         </PageHeader>
 
         <Card padding="app" class="flex flex-col gap-6">
-            <!-- Pencarian + filter status -->
-            <div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-                <div class="relative w-full max-w-md">
-                    <label for="projects-search" class="sr-only">
-                        {{ desaProjects.searchLabel }}
-                    </label>
-                    <svg
-                        class="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-content-tertiary"
-                        fill="none"
-                        viewBox="0 0 24 24"
-                        stroke="currentColor"
-                        stroke-width="1.75"
-                        aria-hidden="true"
-                    >
-                        <path
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                            d="M21 21l-4.35-4.35M17 11a6 6 0 11-12 0 6 6 0 0112 0z"
-                        />
-                    </svg>
-                    <input
-                        id="projects-search"
-                        v-model="searchQuery"
-                        type="search"
-                        :placeholder="desaProjects.searchPlaceholder"
-                        class="h-11 w-full rounded-md border border-stroke-strong bg-surface pr-3 pl-9 text-sm text-content placeholder:text-content-tertiary md:h-10"
-                    />
-                </div>
-
-                <div class="flex flex-wrap items-center gap-2" role="group" aria-label="Filter status proyek">
-                    <button
-                        v-for="opt in filterOptions"
-                        :key="opt.key"
-                        type="button"
-                        :aria-pressed="statusFilter === opt.key"
-                        :class="[
-                            'h-10 rounded-md border px-3 text-sm font-medium transition-colors',
-                            statusFilter === opt.key
-                                ? 'border-primary bg-primary-subtle text-primary'
-                                : 'border-stroke bg-surface text-content-secondary hover:bg-surface-muted hover:text-content',
-                        ]"
-                        @click="statusFilter = opt.key"
-                    >
-                        {{ opt.label }}
-                    </button>
-                </div>
+            <!-- Filter status -->
+            <div class="flex flex-wrap items-center gap-2" role="group" aria-label="Filter status proyek">
+                <button
+                    v-for="opt in filterOptions"
+                    :key="opt.key"
+                    type="button"
+                    :aria-pressed="statusFilter === opt.key"
+                    :class="[
+                        'h-10 rounded-md border px-3 text-sm font-medium transition-colors',
+                        statusFilter === opt.key
+                            ? 'border-primary bg-primary-subtle text-primary'
+                            : 'border-stroke bg-surface text-content-secondary hover:bg-surface-muted hover:text-content',
+                    ]"
+                    @click="statusFilter = opt.key"
+                >
+                    {{ opt.label }}
+                </button>
             </div>
 
             <!-- EmptyState (§9.3) -->

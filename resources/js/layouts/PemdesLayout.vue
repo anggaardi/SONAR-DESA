@@ -11,10 +11,12 @@ interface Props {
         regency: string;
     };
     activeNav?: 'dashboard' | 'audits' | 'projects';
+    showTopbar?: boolean;
 }
 
 withDefaults(defineProps<Props>(), {
     activeNav: 'dashboard',
+    showTopbar: true,
 });
 </script>
 
@@ -24,6 +26,7 @@ withDefaults(defineProps<Props>(), {
         :village-name="village.name"
         :village-slug="village.slug"
         :regency="village.regency"
+        :show-topbar="showTopbar"
     >
         <template v-if="$slots.breadcrumb" #breadcrumb>
             <slot name="breadcrumb" />

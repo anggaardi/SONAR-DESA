@@ -18,11 +18,12 @@ use Illuminate\Support\Carbon;
  * @property string $name
  * @property string $slug
  * @property string $regency
+ * @property string|null $district
  * @property bool $is_demo
  * @property int $demo_ai_uploads_count
  * @property Carbon|null $demo_expires_at
  */
-#[Fillable(['name', 'slug', 'regency', 'is_demo', 'demo_ai_uploads_count', 'demo_expires_at'])]
+#[Fillable(['name', 'slug', 'regency', 'district', 'is_demo', 'demo_ai_uploads_count', 'demo_expires_at'])]
 #[UseFactory(VillageFactory::class)]
 final class Village extends Model
 {

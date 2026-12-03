@@ -4,6 +4,7 @@ use App\Modules\Core\Http\Middleware\EnsureRole;
 use App\Modules\Core\Http\Middleware\HandleInertiaRequests;
 use App\Modules\Core\Http\Middleware\SetCurrentVillage;
 use App\Modules\Demo\Http\Middleware\EnforceDemoUploadLimit;
+use App\Modules\Pemda\Http\Middleware\BlockDemoPemdaWrites;
 use Illuminate\Auth\Middleware\Authorize;
 use Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests;
 use Illuminate\Contracts\Session\Middleware\AuthenticatesSessions;
@@ -34,6 +35,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'village' => SetCurrentVillage::class,
             'role' => EnsureRole::class,
+            'pemda.write' => BlockDemoPemdaWrites::class,
         ]);
         // Warga sign in with Google before Cek Spek (F11); desa and BPD use the email login form.
         $middleware->redirectGuestsTo(fn (Request $request) => $request->routeIs('reports.check', 'reports.submitted')

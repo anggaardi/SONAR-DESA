@@ -1,9 +1,13 @@
 <script setup lang="ts">
-// ChartCard: calm bar or donut chart inside a standard Card. docs/DESIGN.md §2 (Warna grafik) & §8.3.
-// - Max 3 series per chart: primary, stroke, info-solid (or semantic status solid for status charts).
-// - Bar chart: 240-288 px height, dashed horizontal grid (stroke), text-xs axis labels, tooltip (bg-content).
-// - Donut chart: 14 px ring thickness, center percentage + label, side legend with tabular-nums.
-// - Always renders an sr-only data table for screen readers.
+// ChartCard: calm stacked bar or donut chart inside a standard Card. docs/DESIGN.md §2, §8.3, §12.
+// - Max 3 series per chart: primary (bottom), stroke (top), info-solid.
+// - Stacked bar chart: 40 px bar width, 2 px gap between stacked segments, top corners rx 6,
+//   full-height category track (surface-muted -> primary-subtle on hover/focus), 3 integer Y ticks,
+//   solid 1 px horizontal grid (stroke 60% opacity), no zero labels, total above bar.
+// - Entrance animation: 400 ms cubic-bezier(0.22, 1, 0.36, 1) with 40 ms stagger per category;
+//   150 ms hover transitions; all disabled under prefers-reduced-motion.
+// - Height: 200 px on mobile, 240 px on sm+. All-zero data renders compact EmptyState.
+// - Always renders an sr-only summary and data table for screen readers.
 
 import { computed, ref } from 'vue';
 import Badge from '@/components/ui/Badge.vue';
@@ -11,6 +15,8 @@ import Card from '@/components/ui/Card.vue';
 import CardHeader, { type CardSegment } from '@/components/ui/dashboard/CardHeader.vue';
 import type { StatDelta } from '@/components/ui/dashboard/StatCard.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
+import { formatNumber } from '@/lib/format';
+import { desaSummary } from '@/lib/labels';
 
 export type ChartToken = 'primary' | 'stroke' | 'info' | 'positive' | 'negative' | 'warning' | 'muted';
 
@@ -54,6 +60,9 @@ interface Props {
     viewAllHref?: string;
     viewAllLabel?: string;
     showActionMenu?: boolean;
+    /** Empty state copy */
+    emptyTitle?: string;
+    emptyDescription?: string;
     /** Screen-reader summary */
     ariaSummary?: string;
 }
@@ -73,6 +82,8 @@ const props = withDefaults(defineProps<Props>(), {
     viewAllHref: undefined,
     viewAllLabel: 'Lihat semua',
     showActionMenu: false,
+    emptyTitle: desaSummary.charts.emptyTitle,
+    emptyDescription: desaSummary.charts.emptyDescription,
     ariaSummary: undefined,
 });
 
@@ -113,60 +124,157 @@ const cappedSeries = computed(() =>
     })),
 );
 
-const maxBarValue = computed(() => {
+// Geometry constants for SVG coordinate system (matches 240 px height on desktop)
+const svgWidth = 640;
+const svgHeight = 240;
+const plotLeft = 44;
+const plotRight = 628;
+const plotTop = 28;
+const plotBottom = 204;
+const plotHeight = plotBottom - plotTop; // 176 px
+const plotWidth = plotRight - plotLeft; // 584 px
+const barWidth = 40;
+const stackGap = 2;
+const topCornerRadius = 6;
+
+const categoryTotals = computed(() =>
+    props.barData.map((datum) =>
+        cappedSeries.value.reduce((sum, s) => sum + Math.max(0, Math.round(datum.values[s.key] ?? 0)), 0),
+    ),
+);
+
+const maxStackedTotal = computed(() => {
     let max = 0;
-    for (const row of props.barData) {
-        for (const s of cappedSeries.value) {
-            const v = row.values[s.key] ?? 0;
-            if (v > max) {
-                max = v;
-            }
+    for (const total of categoryTotals.value) {
+        if (total > max) {
+            max = total;
         }
     }
     return max;
 });
 
-// DESIGN.md §8.3: integer Y-axis ticks (4-5 gridlines) for count data.
-const yTicks = computed(() => {
-    const rawMax = Math.max(1, Math.ceil(maxBarValue.value));
-    const step = Math.max(1, Math.ceil(rawMax / 4));
-    const top = step * 4;
-    return [top, step * 3, step * 2, step, 0];
+// 3 integer Y-axis labels: [niceMax, niceMax / 2, 0]
+const niceMax = computed(() => {
+    const raw = maxStackedTotal.value;
+    if (raw <= 2) {
+        return 2;
+    }
+    if (raw <= 10) {
+        return Math.ceil(raw / 2) * 2;
+    }
+    const magnitude = Math.pow(10, Math.floor(Math.log10(raw)));
+    const step = magnitude >= 10 ? magnitude / 2 : 2;
+    const rounded = Math.ceil(raw / step) * step;
+    return rounded % 2 === 0 ? rounded : rounded + 1;
 });
 
-const chartTopScale = computed(() => yTicks.value[0] || 4);
+const yTicks = computed(() => [
+    { value: niceMax.value, y: plotTop },
+    { value: niceMax.value / 2, y: plotTop + plotHeight / 2 },
+    { value: 0, y: plotBottom },
+]);
 
-// DESIGN.md §8.3: bar width minimum 32 px, uniform across series.
-const barPlotWidth = 584;
-const barGap = 6;
-const barWidth = computed(() => {
-    const groupCount = Math.max(1, props.barData.length);
-    const seriesCount = Math.max(1, cappedSeries.value.length);
-    const groupWidth = barPlotWidth / groupCount;
-    const fitted = Math.floor((groupWidth - 20 - (seriesCount - 1) * barGap) / seriesCount);
-    return Math.max(32, Math.min(48, fitted));
+interface StackedSegmentRect {
+    key: string;
+    color: ChartToken;
+    x: number;
+    y: number;
+    height: number;
+    path: string;
+}
+
+interface ComputedBarColumn {
+    label: string;
+    total: number;
+    centerX: number;
+    trackX: number;
+    topY: number;
+    segments: StackedSegmentRect[];
+    ariaLabel: string;
+    datum: BarDatum;
+}
+
+function roundedTopRectPath(x: number, y: number, w: number, h: number, radius: number): string {
+    const r = Math.min(radius, w / 2, h);
+    if (r <= 0) {
+        return `M${x},${y} h${w} v${h} h-${w} Z`;
+    }
+    return `M${x},${y + r} Q${x},${y} ${x + r},${y} H${x + w - r} Q${x + w},${y} ${x + w},${y + r} V${y + h} H${x} Z`;
+}
+
+const computedBarColumns = computed<ComputedBarColumn[]>(() => {
+    const count = Math.max(1, props.barData.length);
+    const groupWidth = plotWidth / count;
+
+    return props.barData.map((datum, dIdx) => {
+        const centerX = plotLeft + (dIdx + 0.5) * groupWidth;
+        const trackX = centerX - barWidth / 2;
+
+        const nonZeroSeries = cappedSeries.value
+            .map((s) => ({
+                ...s,
+                val: Math.max(0, Math.round(datum.values[s.key] ?? 0)),
+            }))
+            .filter((s) => s.val > 0);
+
+        const total = nonZeroSeries.reduce((sum, s) => sum + s.val, 0);
+        const totalGap = Math.max(0, nonZeroSeries.length - 1) * stackGap;
+        const rawTotalHeight = total > 0 ? (total / niceMax.value) * plotHeight : 0;
+        const usableHeight = Math.max(0, rawTotalHeight - totalGap);
+
+        let cursorY = plotBottom;
+        const segments: StackedSegmentRect[] = nonZeroSeries.map((s, idx) => {
+            const isTopSegment = idx === nonZeroSeries.length - 1;
+            const segHeight = Math.max(2, (s.val / total) * usableHeight);
+            const segY = cursorY - segHeight;
+            cursorY = segY - stackGap;
+
+            return {
+                key: s.key,
+                color: s.resolvedColor,
+                x: trackX,
+                y: segY,
+                height: segHeight,
+                path: isTopSegment
+                    ? roundedTopRectPath(trackX, segY, barWidth, segHeight, topCornerRadius)
+                    : roundedTopRectPath(trackX, segY, barWidth, segHeight, 0),
+            };
+        });
+
+        const topY = segments[segments.length - 1]?.y ?? plotBottom;
+
+        const seriesBreakdown = cappedSeries.value
+            .map((s) => `${s.label} ${formatNumber(Math.round(datum.values[s.key] ?? 0))}`)
+            .join(', ');
+        const ariaLabel = `${datum.label}: total ${formatNumber(total)} (${seriesBreakdown})`;
+
+        return {
+            label: datum.label,
+            total,
+            centerX,
+            trackX,
+            topY,
+            segments,
+            ariaLabel,
+            datum,
+        };
+    });
 });
 
-function barX(dIdx: number, sIdx: number): number {
-    const groupCount = Math.max(1, props.barData.length);
-    const seriesCount = Math.max(1, cappedSeries.value.length);
-    const groupWidth = barPlotWidth / groupCount;
-    const totalBarsWidth = seriesCount * barWidth.value + (seriesCount - 1) * barGap;
-    const groupStart = 44 + dIdx * groupWidth + (groupWidth - totalBarsWidth) / 2;
-    return groupStart + sIdx * (barWidth.value + barGap);
-}
-
-function barHeight(value: number): number {
-    return Math.max(0, (Math.max(0, value) / chartTopScale.value) * 176);
-}
-
-function barY(value: number): number {
-    return 204 - barHeight(value);
-}
-
-const activeBarDatum = computed(() =>
-    activeBarIndex.value !== null ? (props.barData[activeBarIndex.value] ?? null) : null,
+const activeBarColumn = computed(() =>
+    activeBarIndex.value !== null ? (computedBarColumns.value[activeBarIndex.value] ?? null) : null,
 );
+
+const srOnlySummary = computed(() => {
+    if (props.ariaSummary) {
+        return props.ariaSummary;
+    }
+    if (props.type === 'bar') {
+        const parts = computedBarColumns.value.map((col) => col.ariaLabel);
+        return `${props.title}. ${parts.join('. ')}.`;
+    }
+    return `${props.title}: ${computedCenterValue.value} ${props.donutCenterLabel ?? ''}`.trim();
+});
 
 // Donut geometry (14 px stroke thickness, DESIGN.md §8.3)
 const donutRadius = 64;
@@ -204,7 +312,7 @@ const computedCenterValue = computed(() => {
     return primarySeg ? `${primarySeg.percent}%` : '0%';
 });
 
-const summaryDeltaColor = computed<'positive' | 'negative' | 'neutral'>(() => {
+const summaryDeltaColor = computed<'positive' | 'negative' | 'warning' | 'neutral'>(() => {
     if (!props.summaryDelta) {
         return 'neutral';
     }
@@ -214,9 +322,12 @@ const summaryDeltaColor = computed<'positive' | 'negative' | 'neutral'>(() => {
     return props.summaryDelta.direction === 'up' ? 'positive' : 'negative';
 });
 
-const hasData = computed(() =>
-    props.type === 'bar' ? props.barData.length > 0 && cappedSeries.value.length > 0 : props.donutSegments.length > 0,
-);
+const hasData = computed(() => {
+    if (props.type === 'bar') {
+        return props.barData.length > 0 && cappedSeries.value.length > 0 && maxStackedTotal.value > 0;
+    }
+    return props.donutSegments.length > 0 && donutTotal.value > 0;
+});
 </script>
 
 <template>
@@ -235,113 +346,139 @@ const hasData = computed(() =>
 
         <EmptyState
             v-if="!hasData"
-            title="Belum ada data grafik"
-            description="Grafik akan tampil otomatis setelah data tersedia."
+            :title="emptyTitle"
+            :description="emptyDescription"
             illustration="search-empty"
             compact
         />
 
-        <!-- BAR CHART -->
+        <!-- STACKED BAR CHART -->
         <div v-else-if="type === 'bar'" class="flex flex-1 flex-col">
-            <div class="relative h-64 w-full">
+            <div class="relative h-[200px] w-full sm:h-[240px]">
                 <!-- Tooltip (DESIGN.md §2: bg-content text-content-inverse rounded-lg shadow-sm px-3 py-2 text-sm) -->
                 <div
-                    v-if="activeBarDatum"
+                    v-if="activeBarColumn"
                     class="pointer-events-none absolute top-1 right-2 z-10 rounded-lg bg-content px-3 py-2 text-sm text-content-inverse shadow-sm"
                     role="status"
                 >
-                    <p class="font-medium">{{ activeBarDatum.label }}</p>
+                    <p class="font-medium">{{ activeBarColumn.label }}</p>
                     <div class="mt-1 space-y-0.5">
                         <p v-for="s in cappedSeries" :key="s.key" class="flex items-center justify-between gap-4">
-                            <span class="opacity-85">{{ s.label }}</span>
-                            <span class="font-semibold tabular-nums">{{ activeBarDatum.values[s.key] ?? 0 }}</span>
+                            <span class="flex items-center gap-1.5 opacity-85">
+                                <span
+                                    :class="['h-2 w-2 shrink-0 rounded-full', tokenDotClass[s.resolvedColor]]"
+                                    aria-hidden="true"
+                                />
+                                <span>{{ s.label }}</span>
+                            </span>
+                            <span class="font-semibold tabular-nums">
+                                {{ formatNumber(Math.round(activeBarColumn.datum.values[s.key] ?? 0)) }}
+                            </span>
                         </p>
                     </div>
-                    <p v-if="activeBarDatum.tooltipDetail" class="mt-1 text-xs opacity-80">
-                        {{ activeBarDatum.tooltipDetail }}
+                    <p v-if="activeBarColumn.datum.tooltipDetail" class="mt-1 text-xs opacity-80">
+                        {{ activeBarColumn.datum.tooltipDetail }}
                     </p>
                 </div>
 
                 <svg
                     class="h-full w-full"
-                    viewBox="0 0 640 248"
+                    :viewBox="`0 0 ${svgWidth} ${svgHeight}`"
                     role="img"
-                    :aria-label="ariaSummary ?? `Grafik batang ${title}`"
+                    :aria-label="srOnlySummary"
                 >
-                    <!-- Horizontal dashed grid lines (5 integer lines: top..0) -->
-                    <g v-for="(tick, tickIdx) in yTicks" :key="tickIdx">
+                    <!-- 3 solid horizontal grid lines (1 px stroke at 60% opacity, no dashes, no vertical lines) -->
+                    <g v-for="tick in yTicks" :key="tick.value">
                         <line
-                            x1="40"
-                            x2="632"
-                            :y1="28 + tickIdx * 44"
-                            :y2="28 + tickIdx * 44"
+                            :x1="plotLeft"
+                            :x2="plotRight"
+                            :y1="tick.y"
+                            :y2="tick.y"
                             stroke="var(--color-stroke)"
+                            stroke-opacity="0.6"
                             stroke-width="1"
-                            stroke-dasharray="4 4"
                         />
                         <text
-                            x="32"
-                            :y="32 + tickIdx * 44"
+                            :x="plotLeft - 10"
+                            :y="tick.y + 4"
                             text-anchor="end"
                             fill="var(--color-content-secondary)"
                             class="text-xs tabular-nums"
                         >
-                            {{ tick }}
+                            {{ formatNumber(tick.value) }}
                         </text>
                     </g>
 
-                    <!-- Bar groups (min width 32 px + value labels above bars) -->
+                    <!-- Stacked bar columns -->
                     <g
-                        v-for="(datum, dIdx) in barData"
-                        :key="datum.label"
+                        v-for="(col, dIdx) in computedBarColumns"
+                        :key="col.label"
                         tabindex="0"
-                        class="cursor-pointer outline-none"
+                        role="graphics-symbol"
+                        :aria-label="col.ariaLabel"
+                        class="chart-bar-group cursor-pointer outline-none"
+                        :style="{ opacity: activeBarIndex === null || activeBarIndex === dIdx ? 1 : 0.4 }"
                         @mouseenter="activeBarIndex = dIdx"
                         @mouseleave="activeBarIndex = null"
                         @focus="activeBarIndex = dIdx"
                         @blur="activeBarIndex = null"
                     >
+                        <!-- Full-height background track per category (surface-muted -> primary-subtle on active) -->
                         <rect
-                            :x="44 + (dIdx * barPlotWidth) / barData.length"
-                            y="16"
-                            :width="Math.max(32, barPlotWidth / barData.length - 4)"
-                            height="192"
-                            fill="transparent"
+                            :x="col.trackX"
+                            :y="plotTop"
+                            :width="barWidth"
+                            :height="plotHeight"
+                            :rx="topCornerRadius"
+                            class="chart-bar-track"
+                            :fill="
+                                activeBarIndex === dIdx ? 'var(--color-primary-subtle)' : 'var(--color-surface-muted)'
+                            "
                         />
-                        <template v-for="(s, sIdx) in cappedSeries" :key="s.key">
-                            <rect
-                                :x="barX(dIdx, sIdx)"
-                                :y="barY(datum.values[s.key] ?? 0)"
-                                :width="barWidth"
-                                :height="barHeight(datum.values[s.key] ?? 0)"
-                                rx="2"
-                                :fill="tokenCssVar[s.resolvedColor]"
-                                :opacity="activeBarIndex === null || activeBarIndex === dIdx ? 1 : 0.65"
+
+                        <!-- Stacked segments growing upward from baseline -->
+                        <g
+                            class="chart-bar-stack"
+                            :style="{
+                                transformOrigin: `${col.centerX}px ${plotBottom}px`,
+                                animationDelay: `${dIdx * 40}ms`,
+                            }"
+                        >
+                            <path
+                                v-for="seg in col.segments"
+                                :key="seg.key"
+                                :d="seg.path"
+                                :fill="tokenCssVar[seg.color]"
                             />
-                            <text
-                                :x="barX(dIdx, sIdx) + barWidth / 2"
-                                :y="Math.max(18, barY(datum.values[s.key] ?? 0) - 6)"
-                                text-anchor="middle"
-                                fill="var(--color-content-secondary)"
-                                class="text-xs font-medium tabular-nums"
-                            >
-                                {{ Math.round(datum.values[s.key] ?? 0) }}
-                            </text>
-                        </template>
+                        </g>
+
+                        <!-- Total value above bar (hidden when 0) -->
                         <text
-                            :x="44 + ((dIdx + 0.5) * barPlotWidth) / barData.length"
-                            y="232"
+                            v-if="col.total > 0"
+                            :x="col.centerX"
+                            :y="Math.max(16, col.topY - 8)"
+                            text-anchor="middle"
+                            fill="var(--color-content)"
+                            class="text-sm font-medium tabular-nums"
+                        >
+                            {{ formatNumber(col.total) }}
+                        </text>
+
+                        <!-- Category label -->
+                        <text
+                            :x="col.centerX"
+                            :y="plotBottom + 22"
                             text-anchor="middle"
                             fill="var(--color-content-secondary)"
                             class="text-xs"
                         >
-                            {{ datum.label }}
+                            {{ col.label }}
                         </text>
                     </g>
                 </svg>
             </div>
 
-            <!-- Bottom row: Legend left + Summary total right (DESIGN.md §8.3) -->
+            <!-- Bottom row: Legend left (visible series only) + Summary total right -->
             <div class="mt-4 flex flex-wrap items-end justify-between gap-4 border-t border-stroke pt-4">
                 <div class="flex flex-wrap items-center gap-4">
                     <div v-for="s in cappedSeries" :key="s.key" class="flex items-center gap-2 text-sm text-content">
@@ -428,7 +565,8 @@ const hasData = computed(() =>
             </div>
         </div>
 
-        <!-- Screen-reader accessible alternative table (DESIGN.md §8.3) -->
+        <!-- Screen-reader summary & alternative table (DESIGN.md §8.3 & §12) -->
+        <p v-if="hasData" class="sr-only">{{ srOnlySummary }}</p>
         <table v-if="hasData" class="sr-only">
             <caption>
                 {{
@@ -438,14 +576,16 @@ const hasData = computed(() =>
             <template v-if="type === 'bar'">
                 <thead>
                     <tr>
-                        <th scope="col">Label</th>
+                        <th scope="col">Kategori</th>
                         <th v-for="s in cappedSeries" :key="s.key" scope="col">{{ s.label }}</th>
                     </tr>
                 </thead>
                 <tbody>
                     <tr v-for="datum in barData" :key="datum.label">
                         <th scope="row">{{ datum.label }}</th>
-                        <td v-for="s in cappedSeries" :key="s.key">{{ datum.values[s.key] ?? 0 }}</td>
+                        <td v-for="s in cappedSeries" :key="s.key">
+                            {{ formatNumber(Math.round(datum.values[s.key] ?? 0)) }}
+                        </td>
                     </tr>
                 </tbody>
             </template>
@@ -468,3 +608,37 @@ const hasData = computed(() =>
         </table>
     </Card>
 </template>
+
+<style scoped>
+.chart-bar-group {
+    transition: opacity 150ms ease;
+}
+
+.chart-bar-track {
+    transition: fill 150ms ease;
+}
+
+.chart-bar-stack {
+    animation: chart-bar-grow 400ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes chart-bar-grow {
+    from {
+        transform: scaleY(0);
+    }
+    to {
+        transform: scaleY(1);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .chart-bar-group,
+    .chart-bar-track {
+        transition: none;
+    }
+
+    .chart-bar-stack {
+        animation: none;
+    }
+}
+</style>

@@ -36,6 +36,7 @@ interface Props {
     search?: string;
     period?: string;
     unreadNotifications?: number;
+    showTopbar?: boolean;
     showSearch?: boolean;
     showPeriod?: boolean;
     showFilter?: boolean;
@@ -54,6 +55,7 @@ const props = withDefaults(defineProps<Props>(), {
     search: '',
     period: '2026',
     unreadNotifications: 0,
+    showTopbar: true,
     showSearch: true,
     showPeriod: true,
     showFilter: true,
@@ -71,13 +73,15 @@ const emit = defineEmits<{
 }>();
 
 const page = usePage();
+const hasDemoBanner = computed(() => Boolean(page.props.demo));
 const mobileDrawerOpen = ref(false);
 const sidebarCollapsed = ref(false);
 const profileMenuOpen = ref(false);
 
 const activeRole = computed<Role>(() => (page.props.auth?.user?.role ?? page.props.demo?.role ?? 'desa') as Role);
 const isBpd = computed(() => activeRole.value === 'bpd');
-const homeHref = computed(() => (isBpd.value ? '/bpd' : '/desa'));
+const isPemda = computed(() => activeRole.value === 'pemda');
+const homeHref = computed(() => (isPemda.value ? '/pemda' : isBpd.value ? '/bpd' : '/desa'));
 const roleLabel = computed(() => appNav.sidebar.roleLabels[activeRole.value]);
 
 const userName = computed(() => {
@@ -93,6 +97,9 @@ const userSubtitle = computed(() => {
     }
     if (props.villageName) {
         return props.villageName;
+    }
+    if (props.regency) {
+        return `Kab. ${props.regency}`;
     }
     return roleLabel.value;
 });
@@ -122,7 +129,7 @@ function isItemActive(item: NavItem): boolean {
         return props.activeNav === item.key;
     }
     const target = item.href.split('#')[0] ?? '';
-    if (target === '/desa' || target === '/bpd') {
+    if (target === '/desa' || target === '/bpd' || target === '/pemda') {
         return currentUrl.value === target;
     }
     return currentUrl.value === target || currentUrl.value.startsWith(`${target}/`);
@@ -133,6 +140,24 @@ const resolvedMenuGroups = computed<NavGroup[]>(() => {
         return props.menuGroups;
     }
 
+    if (isPemda.value) {
+        return [
+            {
+                label: appNav.groups.work,
+                items: [
+                    { key: 'pemda-recap', label: appNav.items.pemdaRecap, href: '/pemda', icon: 'home' },
+                    {
+                        key: 'pemda-standards',
+                        label: appNav.items.pemdaStandards,
+                        href: '/pemda/acuan',
+                        icon: 'projects',
+                    },
+                    { key: 'pemda-queue', label: appNav.items.pemdaQueue, href: '/pemda/tanpa-acuan', icon: 'review' },
+                ],
+            },
+        ];
+    }
+
     if (isBpd.value) {
         return [
             {
@@ -140,7 +165,6 @@ const resolvedMenuGroups = computed<NavGroup[]>(() => {
                 items: [
                     { key: 'bpd-review', label: appNav.items.bpdReview, href: '/bpd', icon: 'review' },
                     { key: 'bpd-reports', label: appNav.items.citizenReports, href: '/bpd/reports', icon: 'reports' },
-                    { key: 'audits', label: appNav.items.uploadRab, href: '/audits/create', icon: 'upload' },
                 ],
             },
             {
@@ -216,14 +240,19 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-    <div class="min-h-screen overflow-x-clip bg-surface-subtle text-content antialiased">
-        <div class="flex min-h-screen">
-            <!-- Sidebar (Drawer on mobile, Sticky collapsible on desktop) -->
+    <div
+        :class="[
+            'min-h-screen overflow-x-clip bg-surface-subtle text-content antialiased md:overflow-hidden',
+            hasDemoBanner ? 'md:h-[calc(100dvh-2.75rem)] md:min-h-0' : 'md:h-dvh md:min-h-0',
+        ]"
+    >
+        <div class="flex min-h-screen md:h-full md:min-h-0">
+            <!-- Sidebar (Drawer on mobile, fixed full-height pane on desktop) -->
             <nav
                 id="app-sidebar"
                 :aria-label="appNav.sidebar.navAriaLabel"
                 :class="[
-                    'fixed inset-y-0 left-0 z-30 flex flex-col border-r border-stroke bg-surface transition-transform duration-200 md:sticky md:top-0 md:h-screen md:shrink-0 md:translate-x-0 md:transition-none',
+                    'fixed inset-y-0 left-0 z-30 flex flex-col border-r border-stroke bg-surface transition-transform duration-200 md:static md:h-full md:shrink-0 md:translate-x-0 md:transition-none',
                     sidebarCollapsed ? 'w-64 md:w-20' : 'w-64',
                     mobileDrawerOpen ? 'translate-x-0' : '-translate-x-full',
                 ]"
@@ -564,10 +593,11 @@ onBeforeUnmount(() => {
                 @click="closeMobileDrawer"
             />
 
-            <!-- Main Column -->
-            <div class="flex min-w-0 flex-1 flex-col">
+            <!-- Main Column (independent scroll pane on desktop so sidebar never scrolls) -->
+            <div class="flex min-w-0 flex-1 flex-col md:min-h-0 md:overflow-y-auto">
                 <!-- Topbar (h-16, bg-surface, border-b border-stroke, no shadow) -->
                 <header
+                    v-if="showTopbar"
                     class="sticky top-0 z-20 flex h-16 shrink-0 items-center justify-between gap-3 border-b border-stroke bg-surface px-4 sm:px-6"
                 >
                     <!-- Left: Mobile menu button + Search input -->

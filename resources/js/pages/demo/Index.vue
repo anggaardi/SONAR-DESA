@@ -14,6 +14,7 @@ const doors: { role: Role; description: string }[] = [
     { role: 'warga', description: 'Lihat proyek Desa Contoh dan rincian anggarannya.' },
     { role: 'desa', description: 'Terbitkan proyek dan unggah foto progres.' },
     { role: 'bpd', description: 'Tinjau laporan warga untuk proyek desa.' },
+    { role: 'pemda', description: 'Pantau rekap kabupaten, katalog acuan harga, dan antrean item tanpa acuan.' },
 ];
 
 function start(role: Role): void {

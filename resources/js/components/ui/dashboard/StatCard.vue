@@ -11,32 +11,33 @@ import Card from '@/components/ui/Card.vue';
 
 export interface StatDelta {
     value: string;
-    direction: 'up' | 'down';
+    direction?: 'up' | 'down' | 'none';
     /** Semantic meaning of the change. Defaults to positive for up, negative for down. */
-    tone?: 'positive' | 'negative' | 'neutral';
+    tone?: 'positive' | 'negative' | 'warning' | 'neutral';
 }
 
 interface Props {
     label: string;
-    value: string | number;
+    value?: string | number;
     unit?: string;
     comparison: string;
     delta?: StatDelta | null;
 }
 
 const props = withDefaults(defineProps<Props>(), {
+    value: '',
     unit: undefined,
     delta: null,
 });
 
-const deltaColor = computed<'positive' | 'negative' | 'neutral'>(() => {
+const deltaColor = computed<'positive' | 'negative' | 'warning' | 'neutral'>(() => {
     if (!props.delta) {
         return 'neutral';
     }
     if (props.delta.tone) {
         return props.delta.tone;
     }
-    return props.delta.direction === 'up' ? 'positive' : 'negative';
+    return props.delta.direction === 'down' ? 'negative' : 'positive';
 });
 </script>
 
@@ -58,14 +59,16 @@ const deltaColor = computed<'positive' | 'negative' | 'neutral'>(() => {
                 </p>
 
                 <div class="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                    <span class="text-3xl font-bold text-content tabular-nums">
-                        {{ value }}
-                    </span>
+                    <slot name="value">
+                        <span class="text-3xl font-bold text-content tabular-nums">
+                            {{ value }}
+                        </span>
+                    </slot>
                     <span v-if="unit" class="text-lg font-medium text-content-secondary">
                         {{ unit }}
                     </span>
                     <Badge v-if="delta" :color="deltaColor">
-                        <template #icon>
+                        <template v-if="delta.direction && delta.direction !== 'none'" #icon>
                             <svg
                                 v-if="delta.direction === 'up'"
                                 class="h-3.5 w-3.5"
@@ -101,7 +104,7 @@ const deltaColor = computed<'positive' | 'negative' | 'neutral'>(() => {
                     </Badge>
                 </div>
 
-                <p class="mt-1 text-sm text-content-tertiary">
+                <p class="mt-1 text-sm text-content-secondary">
                     {{ comparison }}
                 </p>
             </div>

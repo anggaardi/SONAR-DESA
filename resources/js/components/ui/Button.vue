@@ -67,10 +67,12 @@ const sizeClasses: Record<Size, string> = {
         :type="type"
         :disabled="disabled || loading"
         :class="[
-            'inline-flex items-center justify-center gap-2 rounded-md font-medium whitespace-nowrap transition-colors',
-            variantClasses[variant],
+            'inline-flex items-center justify-center gap-2 rounded-md font-medium whitespace-nowrap transition-colors duration-150',
+            disabled && !loading
+                ? 'cursor-not-allowed border border-stroke bg-surface-muted text-content-tertiary'
+                : variantClasses[variant],
             sizeClasses[size],
-            (disabled || loading) && 'cursor-not-allowed opacity-50',
+            loading && 'cursor-not-allowed opacity-75',
         ]"
     >
         <!-- Loading spinner: label stays visible -->

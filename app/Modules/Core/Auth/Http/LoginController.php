@@ -77,6 +77,10 @@ final class LoginController
             return route('bpd.index');
         }
 
+        if ($user?->hasRole(Role::Pemda)) {
+            return route('pemda.recap');
+        }
+
         return route('home');
     }
 }

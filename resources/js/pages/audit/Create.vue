@@ -98,7 +98,7 @@ function formatBytes(bytes: number): string {
 </script>
 
 <template>
-    <PemdesLayout :village="village" active-nav="audits">
+    <PemdesLayout :village="village" active-nav="audits" :show-topbar="false">
         <Head :title="`Unggah dokumen RAB - Pemerintah ${village.name}`" />
 
         <template #breadcrumb>

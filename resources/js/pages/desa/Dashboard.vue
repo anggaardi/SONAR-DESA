@@ -168,15 +168,20 @@ const barSeries = [
     { key: 'pending', label: desaSummary.charts.statusSeriesPending, color: 'stroke' as const },
 ];
 
-const barChartData = computed<BarDatum[]>(() => {
-    const sourceProjects =
-        chartSegment.value === 'published'
-            ? filteredProjects.value.filter((p) => p.is_published)
-            : filteredProjects.value;
+const visibleBarSeries = computed(() => {
+    if (chartSegment.value === 'ready') {
+        return barSeries.filter((s) => s.key === 'ready');
+    }
+    if (chartSegment.value === 'pending') {
+        return barSeries.filter((s) => s.key === 'pending');
+    }
+    return barSeries;
+});
 
+const barChartData = computed<BarDatum[]>(() => {
     const buckets = new Map<string, { label: string; ready: number; pending: number }>();
 
-    for (const project of sourceProjects) {
+    for (const project of filteredProjects.value) {
         const key = project.type || 'lainnya';
         const existing = buckets.get(key) ?? {
             label: projectTypeLabel(key),
@@ -299,7 +304,7 @@ const attentionItems = computed<ListCardItem[]>(() => {
                 id: `project-${project.id}`,
                 title: project.name,
                 subtitle: `${projectTypeLabel(project.type)} · ${desaSummary.attention.inReviewMeta}`,
-                href: `/desa/projects/${project.id}/manage`,
+                href: `/desa/projects/${project.id}`,
                 badgeLabel: desaSummary.attention.inReviewBadge,
                 badgeColor: 'warning',
             });
@@ -482,7 +487,7 @@ function resetFilters(): void {
                         type="bar"
                         :title="desaSummary.charts.statusTitle"
                         :subtitle="desaSummary.charts.statusSubtitle"
-                        :series="barSeries"
+                        :series="visibleBarSeries"
                         :bar-data="barChartData"
                         :segments="[...desaSummary.charts.statusSegments]"
                         :active-segment="chartSegment"
@@ -573,7 +578,7 @@ function resetFilters(): void {
                             class="px-3 py-3 text-right whitespace-nowrap"
                         >
                             <Link
-                                :href="`/desa/projects/${project.id}/manage`"
+                                :href="`/desa/projects/${project.id}`"
                                 class="text-sm font-medium whitespace-nowrap text-primary transition-colors hover:text-primary-hover"
                             >
                                 {{ desaSummary.activity.manageAction }}

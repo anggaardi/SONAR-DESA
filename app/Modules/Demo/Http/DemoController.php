@@ -90,6 +90,10 @@ final class DemoController
             return redirect()->route('bpd.index');
         }
 
+        if ($user?->hasRole(Role::Pemda)) {
+            return redirect()->route('pemda.recap');
+        }
+
         return redirect()->route('villages.projects', $village->slug);
     }
 }

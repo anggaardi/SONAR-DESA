@@ -78,6 +78,34 @@ export function formatDateTime(iso: string): string {
     return `${formatDate(iso)}, ${p.hour}.${p.minute} WITA`;
 }
 
+/** Waktu relatif bahasa Indonesia ("Baru saja", "5 menit lalu", "3 jam lalu", "Kemarin", "4 hari lalu", atau tanggal). */
+export function formatRelativeTime(iso: string, now: Date = new Date()): string {
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) {
+        throw new RangeError(`Invalid ISO date: ${iso}`);
+    }
+    const diffMs = now.getTime() - date.getTime();
+    if (diffMs < 60_000) {
+        return 'Baru saja';
+    }
+    const diffMinutes = Math.floor(diffMs / 60_000);
+    if (diffMinutes < 60) {
+        return `${diffMinutes} menit lalu`;
+    }
+    const diffHours = Math.floor(diffMinutes / 60);
+    if (diffHours < 24) {
+        return `${diffHours} jam lalu`;
+    }
+    const diffDays = Math.floor(diffHours / 24);
+    if (diffDays === 1) {
+        return 'Kemarin';
+    }
+    if (diffDays < 30) {
+        return `${diffDays} hari lalu`;
+    }
+    return formatDate(iso);
+}
+
 /** Panjang dalam meter untuk warga: "350 m", "2,5 m"; di bawah 1 meter memakai cm ("15 cm", "12,5 cm"). */
 export function formatLength(meters: number): string {
     if (meters > 0 && meters < 1) {

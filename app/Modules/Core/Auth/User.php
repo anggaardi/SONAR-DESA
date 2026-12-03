@@ -24,9 +24,10 @@ use Illuminate\Foundation\Auth\User as Authenticatable;
  * @property string $email
  * @property Role $role
  * @property int|null $village_id
+ * @property string|null $regency
  * @property string|null $google_id
  */
-#[Fillable(['name', 'email', 'password', 'role', 'village_id', 'google_id'])]
+#[Fillable(['name', 'email', 'password', 'role', 'village_id', 'regency', 'google_id'])]
 #[Hidden(['password', 'remember_token', 'google_id'])]
 #[UseFactory(UserFactory::class)]
 final class User extends Authenticatable
